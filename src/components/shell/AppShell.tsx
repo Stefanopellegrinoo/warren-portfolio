@@ -4,7 +4,7 @@ import Link from 'next/link'
 import { createContext, useContext, useEffect, useRef, useState, useSyncExternalStore } from 'react'
 import { flushSync } from 'react-dom'
 import { usePathname } from 'next/navigation'
-import { Menu, X, LogOut, Search, ChevronsLeft, ChevronsRight } from 'lucide-react'
+import { Menu, X, LogOut, Search, Sparkles, ChevronsLeft, ChevronsRight } from 'lucide-react'
 import { cn } from '@/lib/utils'
 import { createClient } from '@/lib/supabase-client'
 import { cachedValue } from '@/lib/client-cache'
@@ -13,6 +13,8 @@ import { NAV_ITEMS, PERSONAL_ITEMS, activeHref, type NavItem } from './nav'
 import ThemeSwitch from './ThemeSwitch'
 import AssetSearch from './AssetSearch'
 import ShellSearch from './ShellSearch'
+import AssistantPanel from '@/components/assistant/AssistantPanel'
+import { useAssistantOpen } from '@/components/assistant/open-state'
 
 const linkBase =
   'relative flex min-h-8 items-center gap-2 rounded-md px-2 text-ink-2 hover:bg-hover hover:text-ink max-[819px]:min-h-11'
@@ -96,6 +98,9 @@ export default function AppShell({ children, pathnameForTest, iconMenu: asked = 
   // The button that opened the menu takes the focus back when it closes.
   const opener = useRef<HTMLElement | null>(null)
   const closeBtn = useRef<HTMLButtonElement>(null)
+  // The assistant panel (odd/tasks/ai-assistant.md S3): its toggle takes the focus back when it closes.
+  const [assistantOpen, setAssistantOpen] = useAssistantOpen()
+  const assistantOpener = useRef<HTMLElement | null>(null)
   // The portfolio this tab already has; changing section never asks for it again.
   const known = cachedValue<Portfolio>(POSITIONS_KEY)
   const pinned = useSyncExternalStore(subscribePinned, readPinned, () => false)
@@ -141,6 +146,18 @@ export default function AppShell({ children, pathnameForTest, iconMenu: asked = 
     opener.current?.focus()
   }
 
+  function toggleAssistant(from: HTMLElement) {
+    if (assistantOpen) return closeAssistant()
+    assistantOpener.current = from
+    setOpenOn(null) // the phone drawer would cover the panel (aside z 30, panel 25)
+    setAssistantOpen(true)
+  }
+
+  function closeAssistant() {
+    setAssistantOpen(false)
+    assistantOpener.current?.focus()
+  }
+
   function showTip(e: React.SyntheticEvent) {
     const el = (e.target as Element).closest<HTMLElement>('[data-tip]')
     if (!el) return setTip(null)
@@ -181,6 +198,16 @@ export default function AppShell({ children, pathnameForTest, iconMenu: asked = 
           className="ml-auto grid h-11 w-11 place-items-center rounded-md text-ink-2 hover:bg-hover hover:text-ink"
         >
           <Search className="h-5 w-5" strokeWidth={1.5} aria-hidden="true" />
+        </button>
+        <button
+          type="button"
+          onClick={e => toggleAssistant(e.currentTarget)}
+          aria-label="Preguntar al asistente"
+          aria-controls="assistant-panel"
+          aria-expanded={assistantOpen}
+          className="grid h-11 w-11 place-items-center rounded-md text-ink-2 hover:bg-hover hover:text-ink"
+        >
+          <Sparkles className="h-5 w-5" strokeWidth={1.5} aria-hidden="true" />
         </button>
       </header>}
 
@@ -258,6 +285,18 @@ export default function AppShell({ children, pathnameForTest, iconMenu: asked = 
         </nav>
 
         <div className={cn('mt-auto border-t border-line pt-3', iconMenu && 'min-[820px]:[[data-menu=icons]_&]:flex min-[820px]:[[data-menu=icons]_&]:w-full min-[820px]:[[data-menu=icons]_&]:flex-col min-[820px]:[[data-menu=icons]_&]:items-center')}>
+          <button
+            type="button"
+            onClick={e => toggleAssistant(e.currentTarget)}
+            aria-controls="assistant-panel"
+            aria-expanded={assistantOpen}
+            aria-label={mini ? 'Preguntar al asistente' : undefined}
+            data-tip={mini ? 'Preguntar al asistente' : undefined}
+            className={cn('flex min-h-9 w-full items-center gap-2 rounded-md px-2 text-ink-2 hover:bg-hover hover:text-ink max-[819px]:min-h-11', assistantOpen && 'text-ink', iconMenu && iconOnly)}
+          >
+            <Sparkles className="h-4 w-4" strokeWidth={1.5} aria-hidden="true" />
+            {iconMenu ? <span className={iconHidden}>Preguntar al asistente</span> : 'Preguntar al asistente'}
+          </button>
           <ThemeSwitch compact={iconMenu} />
           <button
             type="button"
@@ -296,6 +335,8 @@ export default function AppShell({ children, pathnameForTest, iconMenu: asked = 
           {tip.label}
         </div>
       )}
+
+      <AssistantPanel open={assistantOpen} onClose={closeAssistant} pathname={pathname} />
 
       <AssetSearch open={searchOpen} onClose={() => setSearchOpen(false)} held={known ? heldOf(known) : askedHeld} />
 
