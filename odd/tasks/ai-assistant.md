@@ -29,6 +29,34 @@ Runner: vitest (`npm test`), `npm run type-check`, `npm run lint`; RLS proof for
 - T4 UI: settings screen (provider, model list, key field, OpenCode Go note), the side panel in `AppShell` (toggle, chat list, streaming render, alert confirmation card calling `POST /api/price-alerts`, page context).
 - T5 Docs + compose + README, full suite, independent verification of S1–S7, native review, live proof.
 
+### T3/T4 contract (fixed before the parallel writers, L9)
+
+All endpoints are session only (`requireUser()` without `agentRead`) and read and write chats and messages with the session client, so RLS is the barrier. Each answers 503 `El asistente no está configurado.` when `aiConfigured()` is false.
+
+- `POST /api/ai/chat`, body `{ chatId?: uuid, message: string, context?: { path: string, ticker?: string, chartSymbol?: string } }`. Errors before the stream are JSON `{ error }`:
+  - 400 `El mensaje debe tener entre 1 y 4000 caracteres.` (trimmed; a body over 16 KB answers the same);
+  - 404 `No encontramos ese chat.` (unknown, malformed or another user's chat);
+  - 409 `Configurá tu proveedor y API key.` (no settings);
+  - 429 from `rl:ai-chat:${id}`, 20 per 60 s.
+  On success it answers `text/event-stream`: one `data: <json>\n\n` per event, in this order:
+  - `{ "type": "chat", "chatId", "title" }`. A new chat's title is the first 60 characters of the first message.
+  - Any number of `{ "type": "text", "text" }` deltas.
+  - `{ "type": "tool", "name" }` when a tool starts.
+  - `{ "type": "alert_proposal", "proposalId", "alert" }` for each valid `propose_price_alert`. `proposalId` is the tool call id, and `alert` is the parsed create body ready for `POST /api/price-alerts`.
+  - Last, exactly one `{ "type": "done" }` or `{ "type": "error", "message" }`.
+- `GET /api/ai/chats` → `{ chats: [{ id, title, updatedAt }] }`, newest first, at most 50.
+- `GET /api/ai/chats/[id]` → `{ chat: { id, title, updatedAt }, messages: [{ id, role: 'user' | 'assistant', text, proposals?: [{ proposalId, alert, status: 'pending' | 'created' | 'cancelled' }] }] }`. Tool rows are folded into the assistant message that called them. Answers 404 `No encontramos ese chat.`
+- `DELETE /api/ai/chats/[id]` → 204, or 404 `No encontramos ese chat.`
+- `PATCH /api/ai/chats/[id]/proposals/[proposalId]`, body `{ status: 'created' | 'cancelled' }` → 204. Answers 404 `No encontramos esa propuesta.`, and 409 `Esa propuesta ya se resolvió.` when the status is no longer `pending`.
+- The alert confirmation in the UI:
+  - **"Crear alerta"** calls `POST /api/price-alerts` with `alert`. On 201 it PATCHes `created`. On an error it shows the response's `error` and leaves the proposal pending.
+  - **"Cancelar"** PATCHes `cancelled`.
+- `ai_messages.content`:
+  - user: `{ text, context? }`
+  - assistant: `{ text, toolCalls? }`
+  - tool: `{ toolCallId, name, result, proposal?: { status } }`
+- Settings screen: page `/asistente` ("Asistente IA") using `GET/PUT/DELETE /api/ai/settings` and `POST /api/ai/models`. It has a nav entry next to "Agentes de IA" and is protected by the middleware.
+
 ## Log
 
 - L1 (2026-12-02, user): "antes de seguir con esto tengo una duda. Tambien podemos hacer que no haga falta que sea un agente externo tipo hermes, sino que el usuario ponga su api key, pueda elegir el proveedor y el modelo, y que lo use desde la app?"
@@ -38,4 +66,5 @@ Runner: vitest (`npm test`), `npm run type-check`, `npm run lint`; RLS proof for
 - L5 Research. TradingView AI (blog, 2026): AI Copilot side panel that sees the chart and acts on it (Sep 28), model switcher Claude/ChatGPT/DeepSeek with a paid allowance (Nov 16), AI range (Nov 30), AI Screener and AI alerts, MCP server. Warren's edge: it knows the user's real positions, cost, P&L and ARS/MEP/CCL, and costs no add-on. OpenCode Go: OpenAI-compatible base `https://opencode.ai/inference/go/openai/v1`, models `https://opencode.ai/inference/go/v1/models`, `Authorization: Bearer`; clients should send their own user agent and `x-opencode-session` per conversation; 5-hour, weekly and monthly allowance windows.
 - L6 Recon (explorer). Panel mount point: `AppShell` (`src/components/shell/AppShell.tsx:157-305`); chart symbol in the global `useChartStore` (`src/lib/store/chart-store.ts:97`), asset ticker from `src/app/activo/[ticker]/page.tsx:35-45`. `GET /api/positions` computes inline (`src/app/api/positions/route.ts:33-128`), so the tool needs an extraction. Alert validation is reusable: `parseAlertCreate` (`src/lib/chart/alert-condition.ts:133`), write limit `rl:price-alerts` 30/60 s, no per-user alert cap. No encryption helper, no streaming route, no AI SDK, no markdown renderer; `@base-ui/react` primitives, no Sheet (the chart builds one from `Dialog`). Latest migration 056. Provider calls are server-side `fetch`, unaffected by the browser CSP.
 - L7 (2026-12-02, user) Plan approved: "Dale, arrancá con T1 y T2". T1 and T2 run as parallel writers with disjoint surfaces (Writer rule: independent units, each several files and 100+ lines); the parent commits each unit after checking it.
+- L9 (2026-12-02, user) T3 and T4: "En paralelo, con el contrato fijo (recomendado)". The parent fixed the T3/T4 contract above before launching both writers; the parent shows the verified result before T5.
 - L8 (2026-12-02) T1 and T2 done. Parent check: `tsc --noEmit` 0; eslint 0 on the touched paths; vitest on `src/lib/ai`, `src/app/api/ai`, `src/app/api/positions` and `positions-payload` 10 files / 152 tests pass; `scripts/ai-assistant-rls-proof.sh` ALL ASSERTIONS PASSED (RED before 057 existed: missing file). Read by the parent: `crypto.ts` (AES-256-GCM, AAD user id, strict base64 32-byte master key, memoized, logs once when invalid); the settings and models routes select only `provider, model, updated_at` for responses and read `api_key_ciphertext` only to decrypt for the provider call; the positions route keeps auth, Redis read/write and its log lines, the two currency-view `console.error` moved with the computation. Worker decisions: `POST /api/ai/models` (the key travels in the body, never in a URL); extra messages `El proveedor devolvió una respuesta inválida.`, `La respuesta del proveedor se cortó.`, `El proveedor respondió con un error.`, `No se pudo obtener la lista de modelos del proveedor.`; Anthropic `max_tokens` 4096 by default; OpenCode models filtered to `type: 'chat'`; `get_quotes` `change_pct` is in percent while the portfolio's `day_change_pct` and `pnl_pct` are fractions (stated in the tool descriptions). Not verified: live calls to Anthropic or OpenCode with a real key, the real supabase-js chain of the settings routes.
