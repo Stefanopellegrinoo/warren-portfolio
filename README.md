@@ -51,6 +51,8 @@ price I have — even if it's stale — instead of breaking the screen.
 - **AI agents**: a read-only `warren` CLI ([cli/README.md](cli/README.md)) that agents
   use with personal tokens created in the app; RLS still scopes every read
   ([docs/agent-tokens.md](docs/agent-tokens.md)).
+- **AI assistant**: a side panel that reads your portfolio and proposes alerts you confirm,
+  using each user's own provider and API key ([docs/ai-assistant.md](docs/ai-assistant.md)).
 
 ---
 

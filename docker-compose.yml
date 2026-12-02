@@ -50,6 +50,11 @@ services:
       # Agent tokens (docs/agent-tokens.md): the private JWK of the standby key imported into
       # Supabase. Empty or unset turns agent tokens off (503); the app works the same without it.
       - SUPABASE_AGENT_JWK=${SUPABASE_AGENT_JWK:-}
+      # AI assistant (docs/ai-assistant.md): base64 of 32 bytes
+      # (`openssl rand -base64 32`) that encrypts the users' API keys.
+      # Empty or unset turns the assistant off (503); the app works the same
+      # without it.
+      - AI_KEY_ENCRYPTION_KEY=${AI_KEY_ENCRYPTION_KEY:-}
       - PORT=3000
     healthcheck:
       # 127.0.0.1, not localhost: inside the container localhost resolves to ::1 only,
