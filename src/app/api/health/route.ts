@@ -9,6 +9,10 @@ import { argentinaDate } from '@/lib/utils'
 // probe runs at request time and reflects live Redis/Supabase health
 // (otherwise the build bakes in a 503 and the healthcheck never recovers).
 export const dynamic = 'force-dynamic'
+// force-dynamic does not keep fetch() out of the Data Cache in a route handler: the
+// Supabase reads below were stored at boot and served for a year (supabase: true and
+// the ON terms as_of frozen). Every probe has to reach the database.
+export const fetchCache = 'force-no-store'
 
 /** How long a probe result is served from memory before re-probing.
  *  Shields Redis/Supabase from rapid repeated hits on this unauthenticated
