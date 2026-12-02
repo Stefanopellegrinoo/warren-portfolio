@@ -63,6 +63,7 @@ Units (each position):
   avg_cost, total_invested, current_price, market_value, pnl, day_change: USD.
   pnl_pct              fraction of total_invested (0.05 = 5%).
   day_change_pct       fraction (0.005 = 0.5%).
+  ONs: avg_cost and current_price are USD per 100 nominal.
   price_as_of          ISO time of the quote.
 For the same positions in ARS / MEP / CCL use "warren summary" (currencies.positions).
 `,
@@ -86,18 +87,23 @@ Options:
   --closed    realized stock sales instead of transactions
 
 Without --closed: GET /api/transactions, prints { data, pagination: { page, limit, total, totalPages } }.
-  quantity, price, commission: as returned by /api/transactions (the ledger's engine values).
+  quantity, price, commission: USD (CCL), the ledger's engine values. Stocks and CEDEARs: quantity is
+  underlying shares and price is USD per underlying share (a CEDEAR row is per underlying share, not
+  per CEDEAR). ONs: quantity is nominal value / 100 and price is USD per 100 nominal.
+  commission is a USD total.
   trade_price, trade_commission: in trade_currency (ARS, MEP = dólar MEP, CCL = dólar cable),
   as on the broker ticket; fx_mep / fx_ccl in ARS per USD.
 
 With --closed: GET /api/transactions/closed, prints { data, count }.
-  invested, proceeds, pnl: as returned by /api/transactions/closed (the ledger's engine values).
+  invested, proceeds, pnl: USD (CCL); avg_cost, close_price: USD per share (stocks and CEDEARs only).
+  pnl_pct: fraction of invested (0.05 = 5%).
 `,
   alerts: `Usage: warren alerts
 
 GET /api/price-alerts and prints { alerts }.
-  value: the alert threshold, as returned by /api/price-alerts (price or indicator units,
-  depending on type).
+  value: the alert threshold, in the units the chart shows. Price alerts: USD for US and BCBA: tickers
+  (BCBA converted from ARS by CCL), USDT for crypto, USD per 100 nominal for ONs.
+  Indicator alerts (source other than price): the indicator's own units (RSI 0-100).
 `,
 }
 

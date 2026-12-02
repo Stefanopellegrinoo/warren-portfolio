@@ -1,4 +1,5 @@
 // @vitest-environment node
+import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest'
 import { execFile } from 'node:child_process'
 import { createServer, type IncomingMessage, type Server } from 'node:http'
 import type { AddressInfo } from 'node:net'
@@ -198,5 +199,19 @@ describe('warren CLI help', () => {
     const p = await run(['summary', '--help'])
     expect(p.stdout).toContain('fraction')
     expect(p.stdout).toContain('ARS')
+  })
+
+  it.each([
+    [['transactions', '--help'], /quantity, price, commission: USD/],
+    [['transactions', '--help'], /ONs: quantity is nominal value \/ 100 and price is USD per 100 nominal/],
+    [['transactions', '--help'], /invested, proceeds, pnl: USD/],
+    [['transactions', '--help'], /pnl_pct: fraction of invested/],
+    [['alerts', '--help'], /USD for US and BCBA: tickers/],
+    [['alerts', '--help'], /USDT for crypto/],
+    [['alerts', '--help'], /indicator's own units/],
+  ])('%j names the currency of its amounts (%s)', async (args, unit) => {
+    const r = await run(args, { WARREN_TOKEN: undefined })
+    expect(r.code).toBe(0)
+    expect(r.stdout).toMatch(unit)
   })
 })

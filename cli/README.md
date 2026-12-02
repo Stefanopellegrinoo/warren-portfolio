@@ -1,6 +1,6 @@
 # warren CLI
 
-Read-only command line access to your Warren portfolio: summary, positions, quotes, transactions and price alerts, as JSON. Built for AI agents, usable by humans. Node ≥ 18, no dependencies.
+Read-only command line access to your Warren portfolio: summary, positions, quotes, transactions and price alerts, as JSON. Built for AI agents, usable by humans. Node ≥ 18.3, no dependencies.
 
 ## Install
 
