@@ -1,0 +1,340 @@
+// @vitest-environment node
+// odd/tasks/ai-assistant.md S2: one registry, one adapter per API family (Anthropic Messages, OpenAI-compatible
+// chat completions), a provider-neutral stream (types.ts) and Spanish errors that never carry the API key.
+import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
+import { PROVIDERS, getProvider, streamChat, listModels } from '../providers'
+import type { ChatMessage, StreamEvent, ToolDef } from '../types'
+
+const KEY = 'sk-test-SECRET-key-123'
+const fetchMock = vi.fn()
+beforeEach(() => {
+  fetchMock.mockReset()
+  vi.stubGlobal('fetch', fetchMock)
+})
+afterEach(() => vi.unstubAllGlobals())
+
+// The body is cut in 7-byte chunks so lines and JSON are split mid-way, as a network does.
+function sseResponse(text: string, status = 200): Response {
+  const bytes = new TextEncoder().encode(text)
+  const stream = new ReadableStream<Uint8Array>({
+    start(c) {
+      for (let i = 0; i < bytes.length; i += 7) c.enqueue(bytes.slice(i, i + 7))
+      c.close()
+    },
+  })
+  return new Response(stream, { status, headers: { 'content-type': 'text/event-stream' } })
+}
+const json = (body: unknown, status = 200) => new Response(JSON.stringify(body), { status })
+
+async function collect(it: AsyncIterable<StreamEvent>): Promise<StreamEvent[]> {
+  const out: StreamEvent[] = []
+  for await (const e of it) out.push(e)
+  return out
+}
+
+const TOOLS: ToolDef[] = [{ name: 'get_positions', description: 'Lista posiciones', inputSchema: { type: 'object', properties: { x: { type: 'string' } } } }]
+const HISTORY: ChatMessage[] = [
+  { role: 'user', content: 'Qué tengo?' },
+  { role: 'assistant', content: 'Miro.', toolCalls: [{ id: 'c1', name: 'get_positions', input: { x: 'a' } }, { id: 'c2', name: 'get_quotes', input: {} }] },
+  { role: 'tool', toolCallId: 'c1', name: 'get_positions', content: '[1]' },
+  { role: 'tool', toolCallId: 'c2', name: 'get_quotes', content: '[2]' },
+  { role: 'user', content: 'Gracias' },
+]
+const base = { apiKey: KEY, model: 'm-1', system: 'Sos Warren.', messages: [{ role: 'user', content: 'hola' }] as ChatMessage[], tools: TOOLS, sessionId: 'chat-9' }
+const requestOf = () => {
+  const [url, init] = fetchMock.mock.calls[0] as [string, RequestInit]
+  return { url, init, headers: init.headers as Record<string, string>, body: JSON.parse(init.body as string) }
+}
+const ev = (name: string, data: unknown) => `event: ${name}\ndata: ${JSON.stringify(data)}\n\n`
+
+describe('registry', () => {
+  it('ships anthropic and opencode-go with their endpoints', () => {
+    expect(PROVIDERS.map(p => p.id)).toEqual(['anthropic', 'opencode-go'])
+    expect(getProvider('anthropic')).toMatchObject({ label: 'Claude (Anthropic)', api: 'anthropic', baseUrl: 'https://api.anthropic.com/v1', modelsUrl: 'https://api.anthropic.com/v1/models' })
+    expect(getProvider('opencode-go')).toMatchObject({
+      label: 'OpenCode Go', api: 'openai', baseUrl: 'https://opencode.ai/inference/go/openai/v1', modelsUrl: 'https://opencode.ai/inference/go/v1/models',
+      note: 'OpenCode Go está pensado para agentes de código y OpenCode monitorea el uso.',
+    })
+  })
+  it('an unknown id is undefined, and streamChat / listModels refuse it without calling out', async () => {
+    expect(getProvider('nope')).toBeUndefined()
+    expect(await collect(streamChat({ ...base, providerId: 'nope' }))).toEqual([{ type: 'error', message: 'Proveedor desconocido.' }])
+    await expect(listModels({ providerId: 'nope', apiKey: KEY })).rejects.toThrow('Proveedor desconocido.')
+    expect(fetchMock).not.toHaveBeenCalled()
+  })
+})
+
+describe('anthropic stream', () => {
+  const run = (messages: ChatMessage[] = base.messages, extra: object = {}) => collect(streamChat({ ...base, providerId: 'anthropic', messages, ...extra }))
+
+  it('POSTs /messages with the exact headers and body; converts tool calls and merges tool results', async () => {
+    fetchMock.mockResolvedValue(sseResponse(ev('message_delta', { type: 'message_delta', delta: { stop_reason: 'end_turn' } })))
+    await run(HISTORY, { maxTokens: 777 })
+    const { url, init, headers, body } = requestOf()
+    expect(url).toBe('https://api.anthropic.com/v1/messages')
+    expect(init.method).toBe('POST')
+    expect(headers).toEqual({ 'x-api-key': KEY, 'anthropic-version': '2023-06-01', 'content-type': 'application/json' })
+    expect(body).toEqual({
+      model: 'm-1', max_tokens: 777, system: 'Sos Warren.', stream: true,
+      tools: [{ name: 'get_positions', description: 'Lista posiciones', input_schema: TOOLS[0].inputSchema }],
+      messages: [
+        { role: 'user', content: 'Qué tengo?' },
+        { role: 'assistant', content: [
+          { type: 'text', text: 'Miro.' },
+          { type: 'tool_use', id: 'c1', name: 'get_positions', input: { x: 'a' } },
+          { type: 'tool_use', id: 'c2', name: 'get_quotes', input: {} },
+        ] },
+        { role: 'user', content: [{ type: 'tool_result', tool_use_id: 'c1', content: '[1]' }, { type: 'tool_result', tool_use_id: 'c2', content: '[2]' }] },
+        { role: 'user', content: 'Gracias' },
+      ],
+    })
+  })
+
+  it('defaults max_tokens, sends no tools key when there are none, and omits empty assistant text', async () => {
+    fetchMock.mockResolvedValue(sseResponse(ev('message_delta', { delta: { stop_reason: 'end_turn' } })))
+    await run([{ role: 'assistant', content: '', toolCalls: [{ id: 'c1', name: 't', input: {} }] }], { tools: [] })
+    const { body } = requestOf()
+    expect(body.max_tokens).toBe(4096)
+    expect(body.tools).toBeUndefined()
+    expect(body.messages[0].content).toEqual([{ type: 'tool_use', id: 'c1', name: 't', input: {} }])
+  })
+
+  it('passes the abort signal to fetch', async () => {
+    fetchMock.mockResolvedValue(sseResponse(ev('message_delta', { delta: { stop_reason: 'end_turn' } })))
+    const ctl = new AbortController()
+    await run(base.messages, { signal: ctl.signal })
+    expect(requestOf().init.signal).toBe(ctl.signal)
+  })
+
+  it('streams text deltas then done(end)', async () => {
+    fetchMock.mockResolvedValue(sseResponse(
+      ev('message_start', { type: 'message_start', message: {} }) +
+      ev('content_block_start', { type: 'content_block_start', index: 0, content_block: { type: 'text', text: '' } }) +
+      ev('ping', { type: 'ping' }) +
+      ev('content_block_delta', { type: 'content_block_delta', index: 0, delta: { type: 'text_delta', text: 'Ho' } }) +
+      ev('content_block_delta', { type: 'content_block_delta', index: 0, delta: { type: 'text_delta', text: 'la' } }) +
+      ev('content_block_stop', { type: 'content_block_stop', index: 0 }) +
+      ev('message_delta', { type: 'message_delta', delta: { stop_reason: 'end_turn' } }) +
+      ev('message_stop', { type: 'message_stop' }),
+    ))
+    expect(await run()).toEqual([{ type: 'text', text: 'Ho' }, { type: 'text', text: 'la' }, { type: 'done', stopReason: 'end' }])
+  })
+
+  it('accumulates fragmented input_json_delta and emits the tool call at block stop', async () => {
+    fetchMock.mockResolvedValue(sseResponse(
+      ev('content_block_start', { type: 'content_block_start', index: 1, content_block: { type: 'tool_use', id: 'toolu_1', name: 'get_positions', input: {} } }) +
+      ev('content_block_delta', { type: 'content_block_delta', index: 1, delta: { type: 'input_json_delta', partial_json: '' } }) +
+      ev('content_block_delta', { type: 'content_block_delta', index: 1, delta: { type: 'input_json_delta', partial_json: '{"x": "G' } }) +
+      ev('content_block_delta', { type: 'content_block_delta', index: 1, delta: { type: 'input_json_delta', partial_json: 'GAL", "n": 5}' } }) +
+      ev('content_block_stop', { type: 'content_block_stop', index: 1 }) +
+      ev('content_block_start', { type: 'content_block_start', index: 2, content_block: { type: 'tool_use', id: 'toolu_2', name: 'get_quotes', input: {} } }) +
+      ev('content_block_stop', { type: 'content_block_stop', index: 2 }) +
+      ev('message_delta', { type: 'message_delta', delta: { stop_reason: 'tool_use' } }),
+    ))
+    expect(await run()).toEqual([
+      { type: 'tool_call', call: { id: 'toolu_1', name: 'get_positions', input: { x: 'GGAL', n: 5 } } },
+      { type: 'tool_call', call: { id: 'toolu_2', name: 'get_quotes', input: {} } },
+      { type: 'done', stopReason: 'tool_use' },
+    ])
+  })
+
+  it.each([['end_turn', 'end'], ['tool_use', 'tool_use'], ['max_tokens', 'max_tokens'], ['refusal', 'other'], ['stop_sequence', 'other']])('stop_reason %s is %s', async (raw, mapped) => {
+    fetchMock.mockResolvedValue(sseResponse(ev('message_delta', { type: 'message_delta', delta: { stop_reason: raw } })))
+    expect(await run()).toEqual([{ type: 'done', stopReason: mapped }])
+  })
+
+  it('an error event in the stream is one error event', async () => {
+    fetchMock.mockResolvedValue(sseResponse(
+      ev('content_block_delta', { type: 'content_block_delta', index: 0, delta: { type: 'text_delta', text: 'a' } }) +
+      ev('error', { type: 'error', error: { type: 'overloaded_error', message: 'Overloaded' } }),
+    ))
+    const events = await run()
+    expect(events).toEqual([{ type: 'text', text: 'a' }, { type: 'error', message: 'El proveedor respondió con un error.' }])
+  })
+
+  it('a stream that ends without a stop reason is one error', async () => {
+    fetchMock.mockResolvedValue(sseResponse(ev('content_block_delta', { type: 'content_block_delta', index: 0, delta: { type: 'text_delta', text: 'a' } })))
+    const events = await run()
+    expect(events.filter(e => e.type === 'error')).toEqual([{ type: 'error', message: 'La respuesta del proveedor se cortó.' }])
+    expect(events.some(e => e.type === 'done')).toBe(false)
+  })
+
+  it('invalid tool-call JSON is one error and no tool call', async () => {
+    fetchMock.mockResolvedValue(sseResponse(
+      ev('content_block_start', { type: 'content_block_start', index: 0, content_block: { type: 'tool_use', id: 't', name: 'n', input: {} } }) +
+      ev('content_block_delta', { type: 'content_block_delta', index: 0, delta: { type: 'input_json_delta', partial_json: '{"x": ' } }) +
+      ev('content_block_stop', { type: 'content_block_stop', index: 0 }),
+    ))
+    expect(await run()).toEqual([{ type: 'error', message: 'El proveedor devolvió una respuesta inválida.' }])
+  })
+})
+
+describe('openai-compatible stream (opencode-go)', () => {
+  const run = (messages: ChatMessage[] = base.messages, extra: object = {}) => collect(streamChat({ ...base, providerId: 'opencode-go', messages, ...extra }))
+  const chunk = (delta: object, finish: string | null = null) => `data: ${JSON.stringify({ choices: [{ index: 0, delta, finish_reason: finish }] })}\n\n`
+
+  it('POSTs /chat/completions with Bearer, the OpenCode user agent and session; system first; tool messages one by one', async () => {
+    fetchMock.mockResolvedValue(sseResponse(chunk({}, 'stop') + 'data: [DONE]\n\n'))
+    await run(HISTORY)
+    const { url, init, headers, body } = requestOf()
+    expect(url).toBe('https://opencode.ai/inference/go/openai/v1/chat/completions')
+    expect(init.method).toBe('POST')
+    expect(headers).toEqual({ Authorization: `Bearer ${KEY}`, 'content-type': 'application/json', 'User-Agent': 'warren/1.0', 'x-opencode-session': 'chat-9' })
+    expect(body).toEqual({
+      model: 'm-1', stream: true,
+      tools: [{ type: 'function', function: { name: 'get_positions', description: 'Lista posiciones', parameters: TOOLS[0].inputSchema } }],
+      messages: [
+        { role: 'system', content: 'Sos Warren.' },
+        { role: 'user', content: 'Qué tengo?' },
+        { role: 'assistant', content: 'Miro.', tool_calls: [
+          { id: 'c1', type: 'function', function: { name: 'get_positions', arguments: '{"x":"a"}' } },
+          { id: 'c2', type: 'function', function: { name: 'get_quotes', arguments: '{}' } },
+        ] },
+        { role: 'tool', tool_call_id: 'c1', content: '[1]' },
+        { role: 'tool', tool_call_id: 'c2', content: '[2]' },
+        { role: 'user', content: 'Gracias' },
+      ],
+    })
+  })
+
+  it('sends max_tokens only when asked, no tools key without tools, and null content for a tool-only assistant turn', async () => {
+    fetchMock.mockResolvedValue(sseResponse(chunk({}, 'stop') + 'data: [DONE]\n\n'))
+    await run([{ role: 'assistant', content: '', toolCalls: [{ id: 'c1', name: 't', input: {} }] }], { tools: [], maxTokens: 300 })
+    const { body } = requestOf()
+    expect(body.max_tokens).toBe(300)
+    expect(body.tools).toBeUndefined()
+    expect(body.messages[1].content).toBeNull()
+  })
+
+  it('streams text deltas and ends at finish_reason stop', async () => {
+    fetchMock.mockResolvedValue(sseResponse(
+      chunk({ role: 'assistant', content: '' }) + chunk({ content: 'Ho' }) + ': keepalive\n\n' + chunk({ content: 'la' }) + chunk({}, 'stop') + 'data: [DONE]\n\n',
+    ))
+    expect(await run()).toEqual([{ type: 'text', text: 'Ho' }, { type: 'text', text: 'la' }, { type: 'done', stopReason: 'end' }])
+  })
+
+  it('accumulates tool_calls fragments by index and emits them at finish_reason', async () => {
+    fetchMock.mockResolvedValue(sseResponse(
+      chunk({ tool_calls: [{ index: 0, id: 'call_a', type: 'function', function: { name: 'get_positions', arguments: '' } }] }) +
+      chunk({ tool_calls: [{ index: 0, function: { arguments: '{"x": "GG' } }] }) +
+      chunk({ tool_calls: [{ index: 1, id: 'call_b', type: 'function', function: { name: 'get_quotes', arguments: '{}' } }] }) +
+      chunk({ tool_calls: [{ index: 0, function: { arguments: 'AL"}' } }] }) +
+      chunk({}, 'tool_calls') + 'data: [DONE]\n\n',
+    ))
+    expect(await run()).toEqual([
+      { type: 'tool_call', call: { id: 'call_a', name: 'get_positions', input: { x: 'GGAL' } } },
+      { type: 'tool_call', call: { id: 'call_b', name: 'get_quotes', input: {} } },
+      { type: 'done', stopReason: 'tool_use' },
+    ])
+  })
+
+  it.each([['stop', 'end'], ['tool_calls', 'tool_use'], ['length', 'max_tokens'], ['content_filter', 'other']])('finish_reason %s is %s', async (raw, mapped) => {
+    fetchMock.mockResolvedValue(sseResponse(chunk({}, raw) + 'data: [DONE]\n\n'))
+    expect(await run()).toEqual([{ type: 'done', stopReason: mapped }])
+  })
+
+  it('a stream cut before any finish_reason is one error', async () => {
+    fetchMock.mockResolvedValue(sseResponse(chunk({ content: 'a' })))
+    expect(await run()).toEqual([{ type: 'text', text: 'a' }, { type: 'error', message: 'La respuesta del proveedor se cortó.' }])
+  })
+
+  it('invalid tool-call JSON is one error and no tool call', async () => {
+    fetchMock.mockResolvedValue(sseResponse(chunk({ tool_calls: [{ index: 0, id: 'a', function: { name: 'n', arguments: '{"x"' } }] }) + chunk({}, 'tool_calls')))
+    expect(await run()).toEqual([{ type: 'error', message: 'El proveedor devolvió una respuesta inválida.' }])
+  })
+})
+
+describe('headers per provider', () => {
+  it('anthropic sends no OpenCode headers; a non-OpenCode openai provider would not either', async () => {
+    fetchMock.mockResolvedValue(sseResponse(ev('message_delta', { delta: { stop_reason: 'end_turn' } })))
+    await collect(streamChat({ ...base, providerId: 'anthropic' }))
+    expect(requestOf().headers).not.toHaveProperty('User-Agent')
+    expect(requestOf().headers).not.toHaveProperty('x-opencode-session')
+  })
+})
+
+describe.each([['anthropic'], ['opencode-go']])('HTTP and network errors (%s)', providerId => {
+  const run = () => collect(streamChat({ ...base, providerId }))
+
+  it.each([
+    [401, 'La API key no es válida o no tiene permiso.'],
+    [403, 'La API key no es válida o no tiene permiso.'],
+    [429, 'El proveedor limitó el uso (429). Probá en unos minutos.'],
+    [500, 'El proveedor respondió con un error (500).'],
+    [400, 'El proveedor respondió con un error (400).'],
+  ])('status %i is exactly one error event', async (status, message) => {
+    // The provider echoes the key in its body: it must never reach the message.
+    fetchMock.mockResolvedValue(new Response(JSON.stringify({ error: { message: `bad key ${KEY}` } }), { status }))
+    const events = await run()
+    expect(events).toEqual([{ type: 'error', status, message }])
+    expect(JSON.stringify(events)).not.toContain(KEY)
+  })
+
+  it('a network failure is one error event without the key or the cause', async () => {
+    fetchMock.mockRejectedValue(new TypeError(`fetch failed for ${KEY}`))
+    const events = await run()
+    expect(events).toEqual([{ type: 'error', message: 'No se pudo conectar con el proveedor.' }])
+    expect(JSON.stringify(events)).not.toContain(KEY)
+  })
+
+  it('a connection that drops mid-stream is one error event', async () => {
+    const stream = new ReadableStream<Uint8Array>({ start(c) { c.error(new Error('reset')) } })
+    fetchMock.mockResolvedValue(new Response(stream, { status: 200 }))
+    expect(await run()).toEqual([{ type: 'error', message: 'No se pudo conectar con el proveedor.' }])
+  })
+
+  it('never logs the key', async () => {
+    const spies = [vi.spyOn(console, 'error'), vi.spyOn(console, 'warn'), vi.spyOn(console, 'log')].map(s => s.mockImplementation(() => {}))
+    fetchMock.mockRejectedValue(new Error(KEY))
+    await run()
+    fetchMock.mockResolvedValue(new Response('x', { status: 401 }))
+    await run()
+    for (const s of spies) expect(JSON.stringify(s.mock.calls)).not.toContain(KEY)
+    vi.restoreAllMocks()
+  })
+})
+
+describe('listModels', () => {
+  it('anthropic: GETs the models URL with its headers and maps display_name', async () => {
+    fetchMock.mockResolvedValue(json({ data: [{ id: 'claude-a', display_name: 'Claude A', type: 'model' }, { id: 'claude-b', type: 'model' }] }))
+    const ctl = new AbortController()
+    const models = await listModels({ providerId: 'anthropic', apiKey: KEY, signal: ctl.signal })
+    expect(models).toEqual([{ id: 'claude-a', name: 'Claude A' }, { id: 'claude-b', name: 'claude-b' }])
+    const [url, init] = fetchMock.mock.calls[0] as [string, RequestInit]
+    expect(url).toBe('https://api.anthropic.com/v1/models?limit=1000')
+    expect(init.method ?? 'GET').toBe('GET')
+    expect(init.headers).toEqual({ 'x-api-key': KEY, 'anthropic-version': '2023-06-01' })
+    expect(init.signal).toBe(ctl.signal)
+  })
+
+  it('opencode-go: Bearer and user agent, only chat models', async () => {
+    fetchMock.mockResolvedValue(json({ object: 'list', data: [
+      { id: 'kimi-k3', name: 'Kimi K3', type: 'chat' }, { id: 'text-embedding-3-small', name: 'Emb', type: 'embedding' },
+      { id: 'jev-1.14', type: 'decision' }, { id: 'no-type' },
+    ] }))
+    expect(await listModels({ providerId: 'opencode-go', apiKey: KEY })).toEqual([{ id: 'kimi-k3', name: 'Kimi K3' }, { id: 'no-type', name: 'no-type' }])
+    const [url, init] = fetchMock.mock.calls[0] as [string, RequestInit]
+    expect(url).toBe('https://opencode.ai/inference/go/v1/models')
+    expect(init.headers).toEqual({ Authorization: `Bearer ${KEY}`, 'User-Agent': 'warren/1.0' })
+  })
+
+  it.each([[401, 'La API key no es válida o no tiene permiso.'], [429, 'El proveedor limitó el uso (429). Probá en unos minutos.'], [503, 'El proveedor respondió con un error (503).']])('status %i throws the Spanish message, without the key', async (status, message) => {
+    fetchMock.mockResolvedValue(new Response(`echo ${KEY}`, { status }))
+    const err = await listModels({ providerId: 'anthropic', apiKey: KEY }).catch(e => e)
+    expect(err).toBeInstanceOf(Error)
+    expect(err.message).toBe(message)
+    expect(err.status).toBe(status)
+    expect(String(err.message)).not.toContain(KEY)
+  })
+
+  it('a network failure throws without the key', async () => {
+    fetchMock.mockRejectedValue(new Error(KEY))
+    const err = await listModels({ providerId: 'opencode-go', apiKey: KEY }).catch(e => e)
+    expect(err.message).toBe('No se pudo conectar con el proveedor.')
+  })
+
+  it('a body that is not a model list throws', async () => {
+    fetchMock.mockResolvedValue(json({ nope: true }))
+    await expect(listModels({ providerId: 'anthropic', apiKey: KEY })).rejects.toThrow('El proveedor devolvió una respuesta inválida.')
+  })
+})
