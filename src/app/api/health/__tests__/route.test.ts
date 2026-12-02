@@ -190,6 +190,13 @@ describe('GET /api/health', () => {
     expect((await res.json()).worker).toEqual({ lastBeat: null, stale: true })
   })
 
+  it('keeps its Supabase reads out of the Next Data Cache, so every probe reaches the database', async () => {
+    // force-dynamic alone does not: Next 14 cached both reads for a year at boot, so the
+    // probe kept answering supabase: true and the ON terms as_of of the boot day.
+    const route = await import('../route')
+    expect(route.fetchCache).toBe('force-no-store')
+  })
+
   describe('ON terms freshness (informational)', () => {
     // Table-aware client: `ons` answers the probe, `on_terms` answers the freshness read.
     function setup(onTerms: { data: unknown; error: unknown } | 'throw') {
