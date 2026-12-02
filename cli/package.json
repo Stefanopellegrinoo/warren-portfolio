@@ -1,0 +1,16 @@
+{
+  "name": "warren-cli",
+  "version": "0.1.0",
+  "description": "Read-only CLI for the Warren portfolio API, with JSON output for AI agents",
+  "private": true,
+  "type": "module",
+  "bin": {
+    "warren": "bin/warren.mjs"
+  },
+  "files": [
+    "bin"
+  ],
+  "engines": {
+    "node": ">=18"
+  }
+}
