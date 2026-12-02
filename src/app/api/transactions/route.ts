@@ -17,7 +17,7 @@ export const dynamic = 'force-dynamic'
 
 export async function GET(req: NextRequest) {
   try {
-    const authResult = await requireUser()
+    const authResult = await requireUser({ agentRead: true })
     if (isAuthFailure(authResult)) return authResult.error
     const { supabase, user } = authResult
 

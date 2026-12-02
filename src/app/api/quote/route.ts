@@ -37,7 +37,7 @@ export async function GET(req: NextRequest) {
     return NextResponse.json({ error: `Se pueden consultar hasta ${MAX_TICKERS} tickers por vez` }, { status: 400 })
   }
 
-  const authResult = await requireUser()
+  const authResult = await requireUser({ agentRead: true })
   if (isAuthFailure(authResult)) return authResult.error
   if (!(await rateLimit(`rl:quote:${authResult.user.id}`, ROUTE_LIMIT, ROUTE_WINDOW_SEC))) {
     return tooManyRequests(ROUTE_WINDOW_SEC)
