@@ -47,9 +47,13 @@ All endpoints are session only (`requireUser()` without `agentRead`) and read an
 - `GET /api/ai/chats` → `{ chats: [{ id, title, updatedAt }] }`, newest first, at most 50.
 - `GET /api/ai/chats/[id]` → `{ chat: { id, title, updatedAt }, messages: [{ id, role: 'user' | 'assistant', text, proposals?: [{ proposalId, alert, status: 'pending' | 'created' | 'cancelled' }] }] }`. Tool rows are folded into the assistant message that called them. Answers 404 `No encontramos ese chat.`
 - `DELETE /api/ai/chats/[id]` → 204, or 404 `No encontramos ese chat.`
-- `PATCH /api/ai/chats/[id]/proposals/[proposalId]`, body `{ status: 'created' | 'cancelled' }` → 204. Answers 404 `No encontramos esa propuesta.`, and 409 `Esa propuesta ya se resolvió.` when the status is no longer `pending`.
+- `PATCH /api/ai/chats/[id]/proposals/[proposalId]`, body `{ status: 'created' | 'cancelled' | 'pending' }` → 204. Answers 400 `El estado debe ser "created", "cancelled" o "pending".` for any other body, and 404 `No encontramos esa propuesta.`.
+  - Accepted transitions: `pending` → `created` (the claim), `pending` → `cancelled`, `created` → `pending` (a revert, used only when the alert creation failed). Every other transition answers 409 `Esa propuesta ya se resolvió.`
+  - The ownership read goes through the session client under RLS; the write goes through the service role, filtered by `id`, `chat_id`, `user_id` and `content->proposal->>status` equal to the `from` status of that transition, so two concurrent claims cannot both win: the one whose update matches no row gets 409.
 - The alert confirmation in the UI:
-  - **"Crear alerta"** calls `POST /api/price-alerts` with `alert`. On 201 it PATCHes `created`. On an error it shows the response's `error` and leaves the proposal pending.
+  - **"Crear alerta"** claims first, then creates, and reverts on failure:
+    1. PATCH `{ status: 'created' }`. On 409 it shows `Esa propuesta ya se resolvió.` and renders the resolved state without buttons. On any other error it shows the response's `error` (or `No se pudo crear la alerta.` on a network failure), stays pending and does not call `POST /api/price-alerts`.
+    2. `POST /api/price-alerts` with `alert`. On 201 it shows "Alerta creada" and the toast. On an error it shows the response's `error` (or the generic message) and reverts with PATCH `{ status: 'pending' }`, best effort, so the buttons work again; if the revert fails the buttons stay visible in that session and the stored proposal may say created with no alert (ponytail ceiling).
   - **"Cancelar"** PATCHes `cancelled`.
 - `ai_messages.content`:
   - user: `{ text, context? }`

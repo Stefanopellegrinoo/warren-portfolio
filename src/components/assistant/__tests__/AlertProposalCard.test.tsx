@@ -48,25 +48,94 @@ describe('AlertProposalCard', () => {
     expect(el.textContent).toContain('1D')
   })
 
-  it('creates with POST, then PATCHes created, and shows the final state with a toast', async () => {
+  const PATCH_URL = '/api/ai/chats/c1/proposals/call_1'
+  const buttons = (el: HTMLElement) => [...el.querySelectorAll('button')]
+  const enabled = (el: HTMLElement) => buttons(el).map(b => [b.textContent, !b.disabled])
+
+  it('claims with PATCH created, then POSTs the alert, and shows the final state with a toast', async () => {
     const { el, calls, click } = await mount('pending', (url, init) => init?.method === 'POST' ? json({ alert: { id: 'a1' } }, 201) : new Response(null, { status: 204 }))
     await click('Crear alerta')
     expect(calls).toEqual([
+      { url: PATCH_URL, method: 'PATCH', body: { status: 'created' } },
       { url: '/api/price-alerts', method: 'POST', body: alert },
-      { url: '/api/ai/chats/c1/proposals/call_1', method: 'PATCH', body: { status: 'created' } },
     ])
     expect(el.textContent).toContain('Alerta creada')
     expect(el.querySelectorAll('button')).toHaveLength(0)
+    expect(el.querySelector('[role="alert"]')).toBeNull()
     expect(toast.success).toHaveBeenCalledWith('Alerta creada')
   })
 
-  it('on a rejected alert shows the error, does not PATCH and stays pending', async () => {
-    const { el, calls, click } = await mount('pending', () => json({ error: 'El valor de la alerta tiene que ser un número' }, 400))
+  it('disables both buttons while a request is in flight', async () => {
+    let release!: () => void
+    const gate = new Promise<void>(r => { release = r })
+    const { el, calls } = await mount('pending', () => new Response(null, { status: 204 }))
+    vi.stubGlobal('fetch', vi.fn(async (url: string, init?: RequestInit) => {
+      calls.push({ url, method: init?.method ?? 'GET', body: undefined })
+      await gate
+      return init?.method === 'POST' ? json({ alert: { id: 'a1' } }, 201) : new Response(null, { status: 204 })
+    }))
+    await act(async () => { buttons(el).find(b => b.textContent === 'Crear alerta')!.click() })
+    expect(enabled(el)).toEqual([['Crear alerta', false], ['Cancelar', false]])
+    await act(async () => { release(); await new Promise(r => setTimeout(r, 0)) })
+    await flush()
+    expect(el.textContent).toContain('Alerta creada')
+  })
+
+  it('a claim 409 calls no POST, shows the message and renders the resolved state without buttons', async () => {
+    const { el, calls, click } = await mount('pending', () => json({ error: 'Esa propuesta ya se resolvió.' }, 409))
     await click('Crear alerta')
-    expect(calls.map(c => c.method)).toEqual(['POST'])
-    expect(el.querySelector('[role="alert"]')?.textContent).toBe('El valor de la alerta tiene que ser un número')
-    expect([...el.querySelectorAll('button')].map(b => b.textContent)).toEqual(['Crear alerta', 'Cancelar'])
+    expect(calls).toEqual([{ url: PATCH_URL, method: 'PATCH', body: { status: 'created' } }])
+    expect(el.querySelector('[role="alert"]')?.textContent).toBe('Esa propuesta ya se resolvió.')
+    expect(el.querySelectorAll('button')).toHaveLength(0)
     expect(toast.success).not.toHaveBeenCalled()
+  })
+
+  it('a claim error shows it, calls no POST and stays pending', async () => {
+    const { el, calls, click } = await mount('pending', () => json({ error: 'Algo falló' }, 500))
+    await click('Crear alerta')
+    expect(calls).toEqual([{ url: PATCH_URL, method: 'PATCH', body: { status: 'created' } }])
+    expect(el.querySelector('[role="alert"]')?.textContent).toBe('Algo falló')
+    expect(enabled(el)).toEqual([['Crear alerta', true], ['Cancelar', true]])
+  })
+
+  it('a claim network failure shows the generic message, calls no POST and stays pending', async () => {
+    const { el, calls, click } = await mount('pending', () => { throw new Error('offline') })
+    await click('Crear alerta')
+    expect(calls.map(c => c.method)).toEqual(['PATCH'])
+    expect(el.querySelector('[role="alert"]')?.textContent).toBe('No se pudo crear la alerta.')
+    expect(enabled(el)).toEqual([['Crear alerta', true], ['Cancelar', true]])
+  })
+
+  it('a rejected alert shows the error, reverts the claim with PATCH pending and re-enables the buttons', async () => {
+    const { el, calls, click } = await mount('pending', (url, init) => init?.method === 'POST' ? json({ error: 'El valor de la alerta tiene que ser un número' }, 400) : new Response(null, { status: 204 }))
+    await click('Crear alerta')
+    expect(calls).toEqual([
+      { url: PATCH_URL, method: 'PATCH', body: { status: 'created' } },
+      { url: '/api/price-alerts', method: 'POST', body: alert },
+      { url: PATCH_URL, method: 'PATCH', body: { status: 'pending' } },
+    ])
+    expect(el.querySelector('[role="alert"]')?.textContent).toBe('El valor de la alerta tiene que ser un número')
+    expect(enabled(el)).toEqual([['Crear alerta', true], ['Cancelar', true]])
+    expect(toast.success).not.toHaveBeenCalled()
+  })
+
+  it('a POST network failure shows the generic message and reverts', async () => {
+    const { el, calls, click } = await mount('pending', (url, init) => { if (init?.method === 'POST') throw new Error('offline'); return new Response(null, { status: 204 }) })
+    await click('Crear alerta')
+    expect(calls.map(c => [c.method, c.body && (c.body as { status?: string }).status])).toEqual([['PATCH', 'created'], ['POST', undefined], ['PATCH', 'pending']])
+    expect(el.querySelector('[role="alert"]')?.textContent).toBe('No se pudo crear la alerta.')
+    expect(enabled(el)).toEqual([['Crear alerta', true], ['Cancelar', true]])
+  })
+
+  it('keeps the buttons visible when the revert itself fails', async () => {
+    const { el, calls, click } = await mount('pending', (url, init) => {
+      if (init?.method === 'POST') return json({ error: 'Límite de alertas' }, 400)
+      return (JSON.parse(String(init?.body)) as { status: string }).status === 'created' ? new Response(null, { status: 204 }) : json({ error: 'down' }, 500)
+    })
+    await click('Crear alerta')
+    expect(calls.map(c => c.method)).toEqual(['PATCH', 'POST', 'PATCH'])
+    expect(el.querySelector('[role="alert"]')?.textContent).toBe('Límite de alertas')
+    expect(enabled(el)).toEqual([['Crear alerta', true], ['Cancelar', true]])
   })
 
   it('cancel PATCHes cancelled and creates nothing', async () => {
