@@ -12,7 +12,7 @@ describe('NAV_ITEMS', () => {
       ['Obligaciones negociables', '/ons/mi-cartera'],
       ['Estrategias y alertas', '/strategies'],
     ])
-    expect(PERSONAL_ITEMS.map(i => [i.label, i.href])).toEqual([['Gastos', '/cashflow']])
+    expect(PERSONAL_ITEMS.map(i => [i.label, i.href])).toEqual([['Gastos', '/cashflow'], ['Agentes de IA', '/agentes']])
   })
 })
 
@@ -32,6 +32,12 @@ describe('activeHref', () => {
   it('matches exact routes', () => {
     expect(activeHref('/dashboard')).toBe('/dashboard')
     expect(activeHref('/cashflow')).toBe('/cashflow')
+  })
+
+  // odd/tasks/agent-cli.md S1: the tokens page is in the menu.
+  it('marks the AI agents entry on its page', () => {
+    expect(activeHref('/agentes')).toBe('/agentes')
+    expect(activeHref('/agentesx')).toBeNull()
   })
 
   it('returns null outside the menu and for lookalike prefixes', () => {

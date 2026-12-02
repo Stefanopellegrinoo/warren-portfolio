@@ -1,4 +1,4 @@
-import { Home, CandlestickChart, LineChart, List, PieChart, Landmark, Bell, Wallet, type LucideIcon } from 'lucide-react'
+import { Home, CandlestickChart, LineChart, List, PieChart, Landmark, Bell, Wallet, Bot, type LucideIcon } from 'lucide-react'
 
 // `section`: the path prefix the entry owns when it differs from where it opens.
 export interface NavItem { href: string; label: string; icon: LucideIcon; section?: string }
@@ -15,6 +15,7 @@ export const NAV_ITEMS: NavItem[] = [
 
 export const PERSONAL_ITEMS: NavItem[] = [
   { href: '/cashflow', label: 'Gastos', icon: Wallet },
+  { href: '/agentes', label: 'Agentes de IA', icon: Bot },
 ]
 
 const ALL_ITEMS = [...NAV_ITEMS, ...PERSONAL_ITEMS]

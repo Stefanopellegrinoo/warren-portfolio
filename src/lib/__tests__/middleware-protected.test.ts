@@ -37,3 +37,19 @@ describe('middleware: the market page needs a session', () => {
     expect(location.search).toContain(encodeURIComponent('/mercado?lista=cedears'))
   })
 })
+
+// odd/tasks/agent-cli.md S1: the tokens page is for a signed-in user only.
+describe('middleware: the AI agents page needs a session', () => {
+  it('runs on /agentes and its subpaths', () => {
+    expect(config.matcher).toContain('/agentes/:path*')
+  })
+
+  it('sends a signed-out visitor of /agentes to the login, coming back to the page', async () => {
+    const res = await middleware(new NextRequest('https://warren.example/agentes'))
+
+    expect(res.status).toBe(307)
+    const location = new URL(res.headers.get('location')!)
+    expect(location.pathname).toBe('/auth/login')
+    expect(location.search).toContain(encodeURIComponent('/agentes'))
+  })
+})
