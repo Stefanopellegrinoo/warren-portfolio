@@ -47,6 +47,9 @@ services:
       # SEC history in Balances completos (odd/tasks/asset-page.md T12): "App Name contact@domain".
       # Empty or unset keeps the SEC off; the page works the same without it.
       - SEC_USER_AGENT=${SEC_USER_AGENT:-}
+      # Agent tokens (docs/agent-tokens.md): the private JWK of the standby key imported into
+      # Supabase. Empty or unset turns agent tokens off (503); the app works the same without it.
+      - SUPABASE_AGENT_JWK=${SUPABASE_AGENT_JWK:-}
       - PORT=3000
     healthcheck:
       # 127.0.0.1, not localhost: inside the container localhost resolves to ::1 only,
