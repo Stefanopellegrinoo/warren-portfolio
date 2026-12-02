@@ -1,11 +1,16 @@
 import { NextResponse } from 'next/server'
+import { headers } from 'next/headers'
 import { createServerClientInstance } from '@/lib/supabase-server'
-import { rateLimit, tooManyRequests } from '@/lib/rate-limit'
-import { isAuthRetryableFetchError, type SupabaseClient } from '@supabase/supabase-js'
+import { clientIp, rateLimit, tooManyRequests } from '@/lib/rate-limit'
+import { agentTokensConfigured, cachedTokenOwner, isAgentToken, lookupTokenOwner, mintAgentJwt } from '@/lib/agent-tokens'
+import { createClient, isAuthRetryableFetchError, type SupabaseClient } from '@supabase/supabase-js'
 
 // Global budget per user across every authenticated route (S5).
 const USER_LIMIT = 300
 const USER_WINDOW_SEC = 60
+// Token lookups that miss the in-memory cache, per caller IP (odd/tasks/agent-cli.md S2).
+const AGENT_IP_LIMIT = 60
+const AGENT_IP_WINDOW_SEC = 60
 
 /** The 401 every authenticated route answers when there is no valid session. */
 export const SESSION_EXPIRED = 'Tu sesión venció. Volvé a ingresar.'
@@ -32,8 +37,48 @@ function badJwtAsUnauthorized(err: unknown): { data: null; error: { message: str
   throw err
 }
 
-/** Verifies the session's JWT signature, then applies the per-user rate limit (401 / 503 / 429). */
-export async function requireUser(): Promise<AuthSuccess | AuthFailure> {
+/**
+ * A personal agent token (odd/tasks/agent-cli.md S2): served with an anon-key client authorized by
+ * a JWT minted for the token's owner, so the owner's RLS applies exactly as with a session.
+ */
+async function requireAgent(token: string, reqHeaders: Headers): Promise<AuthSuccess | AuthFailure> {
+  const invalid = { error: NextResponse.json({ error: 'Token inválido o revocado.' }, { status: 401 }) }
+  const notConfigured = { error: NextResponse.json({ error: 'Los tokens de agente no están configurados.' }, { status: 503 }) }
+  if (!isAgentToken(token)) return invalid
+  if (!agentTokensConfigured()) return notConfigured
+
+  let userId = cachedTokenOwner(token)
+  if (!userId) {
+    const ip = clientIp({ headers: reqHeaders } as Request)
+    if (!(await rateLimit(`rl:agent-ip:${ip}`, AGENT_IP_LIMIT, AGENT_IP_WINDOW_SEC))) return { error: tooManyRequests(AGENT_IP_WINDOW_SEC) }
+    userId = (await lookupTokenOwner(token)) ?? undefined
+  }
+  if (!userId) return invalid
+  if (!(await rateLimit(`rl:user:${userId}`, USER_LIMIT, USER_WINDOW_SEC))) {
+    return { error: tooManyRequests(USER_WINDOW_SEC) }
+  }
+  const jwt = mintAgentJwt(userId)
+  if (!jwt) return notConfigured
+
+  // supabase-js only sets Authorization when the caller did not, so every request carries this JWT.
+  const supabase = createClient(process.env.NEXT_PUBLIC_SUPABASE_URL!, process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY!, {
+    global: { headers: { Authorization: `Bearer ${jwt}` } },
+    auth: { persistSession: false, autoRefreshToken: false, detectSessionInUrl: false },
+  })
+  return { supabase, user: { id: userId } }
+}
+
+/**
+ * Verifies the session's JWT signature, then applies the per-user rate limit (401 / 503 / 429).
+ * With `agentRead`, a read-only route also accepts `Authorization: Bearer wpt_…` (S3); without it
+ * the header is ignored.
+ */
+export async function requireUser(opts?: { agentRead?: boolean }): Promise<AuthSuccess | AuthFailure> {
+  if (opts?.agentRead) {
+    const reqHeaders = headers()
+    const authorization = reqHeaders.get('authorization')
+    if (authorization?.startsWith('Bearer wpt_')) return requireAgent(authorization.slice('Bearer '.length), reqHeaders)
+  }
   const supabase = createServerClientInstance()
   // getSession() alone trusts the cookie as-is, so a forged cookie would pass
   // (odd/tasks/security-hardening.md S1). getClaims() verifies the JWT's ES256 signature and

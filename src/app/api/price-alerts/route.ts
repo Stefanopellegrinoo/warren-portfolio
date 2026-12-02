@@ -7,7 +7,7 @@ import { parseAlertCreate } from '@/lib/chart/alert-condition'
 import { CHECK_VIOLATION, INVALID_CONDITION, WRITE_WINDOW_SEC, readAlertBody, writeAllowed } from './write'
 
 export async function GET(req: NextRequest) {
-  const auth = await requireUser()
+  const auth = await requireUser({ agentRead: true })
   if (isAuthFailure(auth)) return auth.error
 
   const { supabase, user } = auth

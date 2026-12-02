@@ -48,6 +48,9 @@ price I have — even if it's stale — instead of breaking the screen.
   Fibonacci) persisted per user.
 - **Alerts**: configurable price triggers delivered over Telegram and email.
 - **Bulk import**: spreadsheet import processed asynchronously through a queue.
+- **AI agents**: a read-only `warren` CLI ([cli/README.md](cli/README.md)) that agents
+  use with personal tokens created in the app; RLS still scopes every read
+  ([docs/agent-tokens.md](docs/agent-tokens.md)).
 
 ---
 
