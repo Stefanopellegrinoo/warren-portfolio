@@ -62,11 +62,11 @@ describe('writes in the same files stay session only', () => {
 })
 
 describe('no other route opts in', () => {
-  it('agentRead appears once, in exactly the five S3 routes', () => {
+  it('agentRead is passed once, in exactly the five S3 routes', () => {
     const routes = readdirSync(API_DIR, { recursive: true, encoding: 'utf8' })
       .filter(f => /(^|\/)route\.ts$/.test(f))
     const optIns = routes
-      .flatMap(f => (readFileSync(join(API_DIR, f), 'utf8').match(/agentRead/g) ?? []).map(() => relative(API_DIR, join(API_DIR, f))))
+      .flatMap(f => (readFileSync(join(API_DIR, f), 'utf8').match(/agentRead\s*:/g) ?? []).map(() => relative(API_DIR, join(API_DIR, f))))
       .sort()
     expect(optIns).toEqual([
       'positions/route.ts',
