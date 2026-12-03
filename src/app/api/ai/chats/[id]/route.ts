@@ -34,7 +34,7 @@ const STATUSES = ['pending', 'created', 'cancelled']
  */
 function fold(rows: Stored[]): View[] {
   const out: View[] = []
-  const owner = new Map<string, View>() // tool call id -> the assistant message that made the call
+  const owner = new Map<string, View>() // tool call id -> the latest assistant message that made the call (providers may repeat ids across turns)
   for (const { id, role, content } of rows) {
     const c = obj(content)
     if (role === 'user') out.push({ id, role, text: text(c.text) })
@@ -46,7 +46,7 @@ function fold(rows: Stored[]): View[] {
       const status = obj(c.proposal).status
       const view = typeof c.toolCallId === 'string' ? owner.get(c.toolCallId) : undefined
       if (view && typeof status === 'string' && STATUSES.includes(status)) {
-        ;(view.proposals ??= []).push({ proposalId: c.toolCallId as string, alert: obj(c.result).alert, status: status as Proposal['status'] })
+        ;(view.proposals ??= []).push({ proposalId: id, alert: obj(c.result).alert, status: status as Proposal['status'] })
       }
     }
   }

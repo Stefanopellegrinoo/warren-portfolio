@@ -30,6 +30,8 @@ export function makeDb(tables: Record<string, Row[]>, ops: Op[], opts: { error?:
         limit: (n: number) => { max = n; return chain },
         maybeSingle: async () => {
           const r = await run()
+          // PostgREST answers an error (PGRST116) when a single-row read matches several rows.
+          if (!r.error && (r.data?.length ?? 0) > 1) return { data: null, error: { code: 'PGRST116', message: 'JSON object requested, multiple (or no) rows returned' } }
           return { data: (r.data as Row[] | null)?.[0] ?? null, error: r.error }
         },
         then: (res: (v: unknown) => unknown, rej?: (e: unknown) => unknown) => run().then(res, rej),

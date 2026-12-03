@@ -42,14 +42,14 @@ All endpoints are session only (`requireUser()` without `agentRead`) and read an
   - `{ "type": "chat", "chatId", "title" }`. A new chat's title is the first 60 characters of the first message.
   - Any number of `{ "type": "text", "text" }` deltas.
   - `{ "type": "tool", "name" }` when a tool starts.
-  - `{ "type": "alert_proposal", "proposalId", "alert" }` for each valid `propose_price_alert`. `proposalId` is the tool call id, and `alert` is the parsed create body ready for `POST /api/price-alerts`.
+  - `{ "type": "alert_proposal", "proposalId", "alert" }` for each valid `propose_price_alert`. `proposalId` is the `ai_messages.id` (uuid) of the tool row that holds the proposal, and `alert` is the parsed create body ready for `POST /api/price-alerts`. It is emitted only after that step's rows are stored, so a click always finds its row; if storing the step fails, no proposal is emitted and the stream ends with `error`.
   - Last, exactly one `{ "type": "done" }` or `{ "type": "error", "message" }`.
 - `GET /api/ai/chats` → `{ chats: [{ id, title, updatedAt }] }`, newest first, at most 50.
-- `GET /api/ai/chats/[id]` → `{ chat: { id, title, updatedAt }, messages: [{ id, role: 'user' | 'assistant', text, proposals?: [{ proposalId, alert, status: 'pending' | 'created' | 'cancelled' }] }] }`. Tool rows are folded into the assistant message that called them. Answers 404 `No encontramos ese chat.`
+- `GET /api/ai/chats/[id]` → `{ chat: { id, title, updatedAt }, messages: [{ id, role: 'user' | 'assistant', text, proposals?: [{ proposalId, alert, status: 'pending' | 'created' | 'cancelled' }] }] }` (`proposalId` = the tool row's id). Tool rows are folded into the assistant message that called them. Answers 404 `No encontramos ese chat.`
 - `DELETE /api/ai/chats/[id]` → 204, or 404 `No encontramos ese chat.`
 - `PATCH /api/ai/chats/[id]/proposals/[proposalId]`, body `{ status: 'created' | 'cancelled' | 'pending' }` → 204. Answers 400 `El estado debe ser "created", "cancelled" o "pending".` for any other body, and 404 `No encontramos esa propuesta.`.
   - Accepted transitions: `pending` → `created` (the claim), `pending` → `cancelled`, `created` → `pending` (a revert, used only when the alert creation failed). Every other transition answers 409 `Esa propuesta ya se resolvió.`
-  - The ownership read goes through the session client under RLS; the write goes through the service role, filtered by `id`, `chat_id`, `user_id` and `content->proposal->>status` equal to the `from` status of that transition, so two concurrent claims cannot both win: the one whose update matches no row gets 409.
+  - `proposalId` is the tool row's `ai_messages.id`; a non-uuid `proposalId` answers 404 without querying. The ownership read goes through the session client under RLS, by `id`, chat, user and `role = 'tool'`; the write goes through the service role, filtered by `id`, `chat_id`, `user_id` and `content->proposal->>status` equal to the `from` status of that transition, so two concurrent claims cannot both win: the one whose update matches no row gets 409.
 - The alert confirmation in the UI:
   - **"Crear alerta"** claims first, then creates, and reverts on failure:
     1. PATCH `{ status: 'created' }`. On 409 it shows `Esa propuesta ya se resolvió.` and renders the resolved state without buttons. On any other error it shows the response's `error` (or `No se pudo crear la alerta.` on a network failure), stays pending and does not call `POST /api/price-alerts`.
@@ -58,7 +58,7 @@ All endpoints are session only (`requireUser()` without `agentRead`) and read an
 - `ai_messages.content`:
   - user: `{ text, context? }`
   - assistant: `{ text, toolCalls? }`
-  - tool: `{ toolCallId, name, result, proposal?: { status } }`
+  - tool: `{ toolCallId, name, result, proposal?: { status } }`. The row's own `id` (generated with `randomUUID()` before the insert) is the proposal id; `toolCallId` is the provider's id, used only to pair calls and results in the model history, and providers may repeat it across turns.
 - Settings screen: page `/asistente` ("Asistente IA") using `GET/PUT/DELETE /api/ai/settings` and `POST /api/ai/models`. It has a nav entry next to "Agentes de IA" and is protected by the middleware.
 
 ## Log
@@ -94,3 +94,27 @@ All endpoints are session only (`requireUser()` without `agentRead`) and read an
     - Each section layout mounts its own AppShell, so moving between sections drops a stream in progress.
     - A user can re-arm their own created proposal.
   - Not verified: live provider calls, streaming through the production proxy (Cloudflare tunnel and/or nginx), the UI in a browser.
+- L12 (2026-12-02/03) Native review, chained.
+  - The full range `0e5d56e..563bec3` (51 files, about 6,500 lines) was refused with `lens_context_budget_exceeded`; no authority was created. Each slice was reviewed in its own temporary worktree:
+    - Slice 1, `0e5d56e..a6886ad` (plan + T1), lenses risk, resilience and reliability: APPROVED (`review-d54f751599659147`), 11 advisories.
+    - Slice 2, `a6886ad..0a969af` (T2 + docs), lenses risk and reliability: APPROVED (`review-9d74005dc708a1d1`), 4 advisories; risk found nothing.
+    - Slice 3, `0a969af..28449d7` (T3): APPROVED (`review-b9f7bd10561bb6ea`), 9 advisories. The resilience BLOCKER R4-1 (proposal emitted before its row is stored) was refuted. The first capture hit the Claude 5-hour quota, and the run was resumed by lineage.
+    - Slices 4 and 5, `28449d7..563bec3`: medium risk, not due (`under_budget`).
+  - The full-range assess stays high, due and unconsumed, so delivery follows the reviewed slices.
+  - User decisions: delivery "4 PRs encadenados (recomendado)"; the findings that would break a real run, "Sí, antes de entregar (recomendado)". Those fixes become a fifth slice and PR.
+  - Fixed, each with RED→GREEN:
+    - OpenAI-compatible turns that accumulate tool calls end with `tool_use` even when `finish_reason` is `stop` (slice 1, R3-001).
+    - Anthropic history drops assistant turns with no text and no tool calls (slice 1, R3-002). Anthropic combines consecutive user turns; OpenAI does not reject empty assistant content, so that adapter is unchanged.
+    - `proposalId` is now the tool row's `ai_messages.id`, generated before the insert, because providers can repeat tool-call ids across turns (slice 3, R3-002).
+    - `alert_proposal` is emitted only after the step's rows are stored (slice 3, R3-001 and the refuted R4-1).
+  - Left as follow-ups:
+    - provider and tool timeouts (slice 1, R4-002; slice 3, R4-2);
+    - body streaming cap (slice 3, R1-001 and R4-3);
+    - unbounded `ai_messages.content` and direct insert grants (slice 1, R1-001);
+    - logging (slice 1, R4-001 and R4-003; slice 3, R1-002);
+    - master-key memoization (slice 1, R4-004);
+    - an actionable message when a stored key no longer decrypts (slice 1, R3-003);
+    - tool fixes: `get_price_alerts` ticker case (slice 2, R3-001), the end-of-list offset (slice 2, R3-002) and the proposal defaults (slice 2, R3-003);
+    - message paging when reopening a chat (slice 3, R3-003);
+    - UTF-16 vs code points (slice 3, R3-004);
+    - missing tests (slice 1, R3-004 to R3-006; slice 2, R3-004).

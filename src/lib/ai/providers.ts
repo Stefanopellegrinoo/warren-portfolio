@@ -135,9 +135,13 @@ function anthropicMessages(messages: ChatMessage[]): AnthropicMessage[] {
   for (const m of messages) {
     if (m.role === 'user') out.push({ role: 'user', content: m.content })
     else if (m.role === 'assistant') {
-      if (!m.toolCalls?.length) out.push({ role: 'assistant', content: m.content })
-      else {
-        const blocks: Record<string, unknown>[] = m.content ? [{ type: 'text', text: m.content }] : []
+      // Anthropic rejects an assistant turn with empty content; it is dropped. Consecutive user turns are fine:
+      // the Messages API combines them (platform.claude.com/docs/en/api/messages/create).
+      const text = m.content.trim() ? m.content : ''
+      if (!m.toolCalls?.length) {
+        if (text) out.push({ role: 'assistant', content: text })
+      } else {
+        const blocks: Record<string, unknown>[] = text ? [{ type: 'text', text }] : []
         for (const c of m.toolCalls) blocks.push({ type: 'tool_use', id: c.id, name: c.name, input: c.input })
         out.push({ role: 'assistant', content: blocks })
       }
@@ -241,7 +245,9 @@ async function* openaiEvents(res: Response): AsyncGenerator<StreamEvent> {
         const call: ToolCall = { id: c.id, name: c.name, input: parsed.input }
         yield { type: 'tool_call', call }
       }
-      return yield { type: 'done', stopReason: OPENAI_STOP[choice.finish_reason] ?? 'other' }
+      // Some compatible backends (OpenCode Go) end a tool-calling turn with finish_reason 'stop': the calls win, except a cut-off.
+      const stopReason = calls.size && choice.finish_reason !== 'length' ? 'tool_use' : (OPENAI_STOP[choice.finish_reason] ?? 'other')
+      return yield { type: 'done', stopReason }
     }
   }
   yield { type: 'error', message: CUT_OFF }
