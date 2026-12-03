@@ -53,3 +53,19 @@ describe('middleware: the AI agents page needs a session', () => {
     expect(location.search).toContain(encodeURIComponent('/agentes'))
   })
 })
+
+// odd/tasks/ai-assistant.md S1: the assistant settings page is for a signed-in user only.
+describe('middleware: the AI assistant page needs a session', () => {
+  it('runs on /asistente and its subpaths', () => {
+    expect(config.matcher).toContain('/asistente/:path*')
+  })
+
+  it('sends a signed-out visitor of /asistente to the login, coming back to the page', async () => {
+    const res = await middleware(new NextRequest('https://warren.example/asistente'))
+
+    expect(res.status).toBe(307)
+    const location = new URL(res.headers.get('location')!)
+    expect(location.pathname).toBe('/auth/login')
+    expect(location.search).toContain(encodeURIComponent('/asistente'))
+  })
+})

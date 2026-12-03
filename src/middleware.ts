@@ -6,7 +6,7 @@ export async function middleware(req: NextRequest) {
   const res = NextResponse.next();
   const pathname = req.nextUrl.pathname;
 
-  const protectedPaths = ['/dashboard', '/history', '/cashflow', '/statistics', '/strategies', '/ons', '/trading', '/activo', '/mercado', '/agentes'];
+  const protectedPaths = ['/dashboard', '/history', '/cashflow', '/statistics', '/strategies', '/ons', '/trading', '/activo', '/mercado', '/agentes', '/asistente'];
   const isProtected = protectedPaths.some((p) => pathname.startsWith(p));
   const isAuthPage = pathname === '/auth/login' || pathname === '/';
 
@@ -44,5 +44,6 @@ export const config = {
     '/trading/:path*',
     '/activo/:path*',
     '/agentes/:path*',
+    '/asistente/:path*',
   ],
 };

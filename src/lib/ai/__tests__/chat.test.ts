@@ -316,6 +316,51 @@ describe('the tool loop', () => {
     expect(messages().filter(m => m.role === 'tool')).toHaveLength(6)
   })
 
+  describe('the tool-call cap (12 per request, across steps)', () => {
+    const LIMIT = { error: 'Llegué al límite de consultas para esta respuesta; respondé con lo que ya tenés.' }
+    const fan = (n: number, from = 0) => Array.from({ length: n }, (_, i) => call(`f${from + i}`))
+
+    it('executes at most 12 of 60 calls in one step; every call still gets its tool row and tool message, the skipped ones the limit error', async () => {
+      script([...fan(60), done('tool_use')], [text('Con lo que tengo...'), done()])
+      const events = await run()
+      expect(mockExecuteTool).toHaveBeenCalledTimes(12)
+      expect(events.filter(e => e.type === 'tool')).toHaveLength(12)
+      expect(events.filter(e => e.type === 'done' || e.type === 'error')).toEqual([{ type: 'done' }])
+      const toolRows = messages().filter(m => m.role === 'tool').map(m => m.content as Row)
+      expect(toolRows.map(r => r.toolCallId)).toEqual(fan(60).map(c => (c as { call: ToolCall }).call.id))
+      expect(toolRows.slice(0, 12).every(r => (r.result as Row).error === undefined)).toBe(true)
+      expect(toolRows.slice(12).every(r => JSON.stringify(r.result) === JSON.stringify(LIMIT))).toBe(true)
+      const next = (modelCalls[1].messages as ChatMessage[]).filter(m => m.role === 'tool')
+      expect(next).toHaveLength(60)
+      expect(next.at(-1)).toMatchObject({ toolCallId: 'f59', content: JSON.stringify(LIMIT) })
+    })
+
+    it('counts across steps: 5 calls in each of 3 steps executes 12 and skips 3', async () => {
+      script([...fan(5, 0), done('tool_use')], [...fan(5, 5), done('tool_use')], [...fan(5, 10), done('tool_use')], [text('Fin'), done()])
+      const events = await run()
+      expect(mockExecuteTool).toHaveBeenCalledTimes(12)
+      expect(messages().filter(m => m.role === 'tool').slice(12).map(m => (m.content as Row).result)).toEqual([LIMIT, LIMIT, LIMIT])
+      expect(events.at(-1)).toEqual({ type: 'done' })
+    })
+
+    it('skips a propose_price_alert beyond the cap: no execution, no alert_proposal, no stored proposal', async () => {
+      mockExecuteTool.mockImplementation(async (name: string) => (name === 'propose_price_alert' ? { valid: true, alert: { ticker: 'GGAL' } } : { ok: true }))
+      script([...fan(12), call('p13', 'propose_price_alert', { ticker: 'GGAL' }), done('tool_use')], [text('Listo'), done()])
+      const events = await run()
+      expect(mockExecuteTool).toHaveBeenCalledTimes(12)
+      expect(mockExecuteTool).not.toHaveBeenCalledWith('propose_price_alert', expect.anything(), expect.anything())
+      expect(events.map(e => e.type)).not.toContain('alert_proposal')
+      expect(messages().filter(m => m.role === 'tool').at(-1)?.content).toEqual({ toolCallId: 'p13', name: 'propose_price_alert', result: LIMIT })
+    })
+
+    it('a request at the cap exactly (12 calls) skips nothing', async () => {
+      script([...fan(12), done('tool_use')], [text('Fin'), done()])
+      await run()
+      expect(mockExecuteTool).toHaveBeenCalledTimes(12)
+      expect(messages().filter(m => m.role === 'tool').every(m => JSON.stringify((m.content as Row).result) !== JSON.stringify(LIMIT))).toBe(true)
+    })
+  })
+
   it('succeeds when the sixth call is the final answer', async () => {
     script(...Array.from({ length: 5 }, () => [call('t1'), done('tool_use')]), [text('Fin'), done()])
     const events = await run()

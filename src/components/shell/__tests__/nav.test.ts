@@ -12,7 +12,7 @@ describe('NAV_ITEMS', () => {
       ['Obligaciones negociables', '/ons/mi-cartera'],
       ['Estrategias y alertas', '/strategies'],
     ])
-    expect(PERSONAL_ITEMS.map(i => [i.label, i.href])).toEqual([['Gastos', '/cashflow'], ['Agentes de IA', '/agentes']])
+    expect(PERSONAL_ITEMS.map(i => [i.label, i.href])).toEqual([['Gastos', '/cashflow'], ['Agentes de IA', '/agentes'], ['Asistente IA', '/asistente']])
   })
 })
 
@@ -38,6 +38,12 @@ describe('activeHref', () => {
   it('marks the AI agents entry on its page', () => {
     expect(activeHref('/agentes')).toBe('/agentes')
     expect(activeHref('/agentesx')).toBeNull()
+  })
+
+  // odd/tasks/ai-assistant.md S1: the assistant settings page is in the menu, next to Agentes de IA.
+  it('marks the AI assistant entry on its page', () => {
+    expect(activeHref('/asistente')).toBe('/asistente')
+    expect(activeHref('/asistentex')).toBeNull()
   })
 
   it('returns null outside the menu and for lookalike prefixes', () => {
