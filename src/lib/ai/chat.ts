@@ -147,7 +147,8 @@ export async function* streamAssistant(o: StreamAssistantOptions): AsyncGenerato
   const insert = async (rows: { id?: string; role: 'user' | 'assistant' | 'tool'; content: unknown }[]) => {
     const { error } = await supabase
       .from('ai_messages')
-      .insert(rows.map(r => ({ ...(r.id ? { id: r.id } : {}), chat_id: chatId, user_id: userId, role: r.role, content: r.content, created_at: stamp() })))
+      // Every row carries its id: in a bulk insert PostgREST fills a key missing from one row with NULL, not the default.
+      .insert(rows.map(r => ({ id: r.id ?? randomUUID(), chat_id: chatId, user_id: userId, role: r.role, content: r.content, created_at: stamp() })))
     if (error) throw error
   }
   const touch = async () => {

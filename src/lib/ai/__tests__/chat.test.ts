@@ -304,6 +304,15 @@ describe('the tool loop', () => {
     expect((modelCalls[2].messages as ChatMessage[]).filter(m => m.role === 'tool').map(m => (m as { toolCallId: string }).toolCallId)).toEqual(['call_0', 'call_0'])
   })
 
+  it('gives every row of each insert its own id, so PostgREST never fills a missing id with NULL in a bulk insert', async () => {
+    mockExecuteTool.mockResolvedValue({ ok: true })
+    script([call('c1', 'get_portfolio'), done('tool_use')], [text('Listo'), done()])
+    await run()
+    const payloads = ops.filter(o => o.table === 'ai_messages' && o.op === 'insert').map(o => [o.payload].flat() as Row[])
+    expect(payloads.some(rows => rows.length > 1)).toBe(true)
+    for (const rows of payloads) for (const r of rows) expect(r.id).toEqual(expect.stringMatching(UUID))
+  })
+
   it('emits alert_proposal only after the step\'s rows are stored, and each proposal id is a stored row by then', async () => {
     const alert = { ticker: 'GGAL', type: 'price', name: 'GGAL', operator: 'crosses_down', value: 6.5, color: null }
     mockExecuteTool.mockResolvedValue({ valid: true, alert })
