@@ -41,25 +41,26 @@ export async function lookupTokenOwner(token: string): Promise<string | null> {
   return data.user_id
 }
 
-interface Signer { raw: string; key: KeyObject; kid: string }
-let signer: Signer | null = null
+interface Signer { key: KeyObject; kid: string }
+// Memoized per env value, including an unusable one, so it logs once per process, not per request.
+let parsed: { raw: string; signer: Signer | null } | null = null
 
 /** The private ES256 JWK in SUPABASE_AGENT_JWK, parsed once per value; null when absent or unusable. */
 function signingKey(): Signer | null {
   const raw = process.env.SUPABASE_AGENT_JWK
   if (!raw) return null
-  if (signer?.raw === raw) return signer
+  if (parsed?.raw === raw) return parsed.signer
   try {
     const jwk = JSON.parse(raw)
     if (jwk.kty !== 'EC' || jwk.crv !== 'P-256' || !jwk.d || typeof jwk.kid !== 'string' || !jwk.kid) {
       throw new Error('not a private EC P-256 JWK with a kid')
     }
-    signer = { raw, key: createPrivateKey({ key: jwk, format: 'jwk' }), kid: jwk.kid }
-    return signer
+    parsed = { raw, signer: { key: createPrivateKey({ key: jwk, format: 'jwk' }), kid: jwk.kid } }
   } catch (err) {
     console.error('[agent-tokens] SUPABASE_AGENT_JWK unusable:', err instanceof Error ? err.message : err)
-    return null
+    parsed = { raw, signer: null }
   }
+  return parsed.signer
 }
 
 export const agentTokensConfigured = () => signingKey() !== null
@@ -75,7 +76,7 @@ export function mintAgentJwt(userId: string): string | null {
   if (hit && hit.signer === key && hit.exp - JWT_RENEW_BEFORE_SEC > iat) return hit.jwt
 
   const exp = iat + JWT_LIFETIME_SEC
-  const part = (o: object) => Buffer.from(JSON.stringify(o)).toString('base64url')
+  const part = (o: Record<string, unknown>) => Buffer.from(JSON.stringify(o)).toString('base64url')
   const head = part({ alg: 'ES256', typ: 'JWT', kid: key.kid })
   const body = part({ sub: userId, role: 'authenticated', aud: 'authenticated', iss: `${process.env.NEXT_PUBLIC_SUPABASE_URL}/auth/v1`, iat, exp })
   const sig = sign('sha256', Buffer.from(`${head}.${body}`), { key: key.key, dsaEncoding: 'ieee-p1363' }).toString('base64url')

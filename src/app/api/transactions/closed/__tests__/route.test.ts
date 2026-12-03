@@ -55,4 +55,39 @@ describe('GET /api/transactions/closed', () => {
     expect(body.count).toBe(2)
     expect(body.data.map((t: any) => t.close_date)).toEqual(['2026-02-01'])
   })
+
+  const threeSales = () => ledgerSupabase({ transactions: [
+    trade({ quantity: 3 }),
+    trade({ operation: 'VENTA', quantity: 1, price: 110, date: '2026-02-01' }),
+    trade({ operation: 'VENTA', quantity: 1, price: 120, date: '2026-03-01' }),
+    trade({ operation: 'VENTA', quantity: 1, price: 130, date: '2026-04-01' }),
+  ] })
+
+  it('pins limit and offset without a ticker (what `warren transactions --closed --page N --limit N` sends), newest first, count of all', async () => {
+    mockRequireUser.mockResolvedValue({ supabase: threeSales(), user: { id: 'u1' } })
+
+    expect((await get('?limit=2&offset=0')).body.data.map((t: any) => t.close_date)).toEqual(['2026-04-01', '2026-03-01'])
+    const page2 = await get('?limit=2&offset=2')
+    expect(page2.body.data.map((t: any) => t.close_date)).toEqual(['2026-02-01'])
+    expect(page2.body.count).toBe(3)
+    expect((await get('?limit=2&offset=4')).body).toEqual({ data: [], count: 3 })
+  })
+
+  it('without limit or offset answers every sale up to the default limit of 100, as before', async () => {
+    mockRequireUser.mockResolvedValue({ supabase: threeSales(), user: { id: 'u1' } })
+
+    const { body } = await get()
+    expect(body.data.map((t: any) => t.close_date)).toEqual(['2026-04-01', '2026-03-01', '2026-02-01'])
+    expect(body.count).toBe(3)
+
+    mockRequireUser.mockResolvedValue({
+      supabase: ledgerSupabase({ transactions: [
+        ...Array.from({ length: 101 }, (_, i) => [trade({ ticker: `T${i}` }), trade({ ticker: `T${i}`, operation: 'VENTA', date: '2026-02-01' })]).flat(),
+      ] }),
+      user: { id: 'u1' },
+    })
+    const big = (await get()).body
+    expect(big.data).toHaveLength(100)
+    expect(big.count).toBe(101)
+  })
 })

@@ -7,8 +7,18 @@ ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 NAME="pg056-proof-$$"
 trap 'docker rm -f "$NAME" >/dev/null 2>&1 || true' EXIT
 docker run -d --name "$NAME" -e POSTGRES_PASSWORD=x -v "$ROOT/supabase/migrations:/m:ro" postgres:15 >/dev/null
-for _ in $(seq 1 30); do docker exec "$NAME" pg_isready -U postgres >/dev/null 2>&1 && break; sleep 1; done
-sleep 2
+# The image runs its init on a temporary server (unix socket only), stops it and starts the final one.
+# A query over TCP can only succeed on the final server, so wait for that, bounded.
+ready=0
+for _ in $(seq 1 60); do
+  if docker exec -e PGPASSWORD=x "$NAME" psql -h 127.0.0.1 -U postgres -tAc 'SELECT 1' >/dev/null 2>&1; then ready=1; break; fi
+  sleep 1
+done
+if [ "$ready" != 1 ]; then
+  echo "postgres in $NAME did not answer a query within 60 s; last log lines:" >&2
+  docker logs --tail 20 "$NAME" >&2 || true
+  exit 1
+fi
 docker exec -i "$NAME" psql -U postgres -v ON_ERROR_STOP=1 -q 2>&1 >/dev/null <<'SQL' | tee /tmp/pg056-proof.out
 -- Supabase-like stubs: table defaults grant everything to the API roles, as the hosted project does.
 CREATE ROLE anon NOLOGIN; CREATE ROLE authenticated NOLOGIN; CREATE ROLE service_role NOLOGIN BYPASSRLS;

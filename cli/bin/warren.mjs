@@ -4,6 +4,7 @@
 import { parseArgs } from 'node:util'
 
 const DEFAULT_URL = 'https://warren.fratellipastas.com'
+const MAX_QUOTE_TICKERS = 50 // the quote route's cap
 const MAX_LIMIT = 1000 // TransactionQuerySchema in src/lib/schemas/transaction.ts
 
 const OVERVIEW = `warren - read your Warren portfolio from the terminal (read-only, JSON output)
@@ -13,7 +14,7 @@ Usage: warren <command> [options]
 Commands:
   summary                                  Portfolio totals and the ARS / MEP / CCL views
   positions                                Open positions (stocks/CEDEARs and ONs)
-  quote <TICKER...>                        Live quotes for one or more tickers (max 50)
+  quote <TICKER...>                        Live quotes for one or more tickers (max ${MAX_QUOTE_TICKERS})
   transactions [--page N] [--limit N]      Your transactions, newest first
   transactions --closed [--page N] [--limit N]
                                            Realized (closed) stock sales, newest first
@@ -130,6 +131,7 @@ function pathFor(command, values, positionals) {
       return '/api/positions'
     case 'quote':
       if (positionals.length === 0) throw new UsageError('quote needs at least one ticker')
+      if (positionals.length > MAX_QUOTE_TICKERS) throw new UsageError(`quote takes at most ${MAX_QUOTE_TICKERS} tickers (got ${positionals.length})`)
       return '/api/quote?' + new URLSearchParams({ tickers: positionals.join(',') })
     case 'transactions': {
       const page = positiveInt('--page', values.page, Infinity) ?? 1

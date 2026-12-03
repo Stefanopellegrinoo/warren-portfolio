@@ -51,7 +51,13 @@ async function requireAgent(token: string, reqHeaders: Headers): Promise<AuthSuc
   if (!userId) {
     const ip = clientIp({ headers: reqHeaders } as Request)
     if (!(await rateLimit(`rl:agent-ip:${ip}`, AGENT_IP_LIMIT, AGENT_IP_WINDOW_SEC))) return { error: tooManyRequests(AGENT_IP_WINDOW_SEC) }
-    userId = (await lookupTokenOwner(token)) ?? undefined
+    try {
+      userId = (await lookupTokenOwner(token)) ?? undefined
+    } catch (err) {
+      // Not "invalid": a valid token must not look revoked during an outage or a missing migration 056.
+      console.error('[requireAgent] token owner lookup failed:', err instanceof Error ? err.message : (err as { message?: string })?.message ?? err)
+      return { error: NextResponse.json({ error: 'No pudimos verificar el token. Probá de nuevo en un rato.' }, { status: 503 }) }
+    }
   }
   if (!userId) return invalid
   if (!(await rateLimit(`rl:user:${userId}`, USER_LIMIT, USER_WINDOW_SEC))) {
@@ -81,8 +87,10 @@ export async function requireUser(opts?: { agentRead?: boolean }): Promise<AuthS
   }
   const supabase = createServerClientInstance()
   // getSession() alone trusts the cookie as-is, so a forged cookie would pass
-  // (odd/tasks/security-hardening.md S1). getClaims() verifies the JWT's ES256 signature and
-  // expiry against the project's JWKS (cached 10 min), with no Auth round trip per request.
+  // (odd/tasks/security-hardening.md S1). getClaims() verifies an asymmetric JWT (ES256) locally
+  // against the project's JWKS (cached 10 min), with no Auth round trip. A JWT signed with the
+  // legacy HS256 secret (the header's alg starts with HS, no kid) falls back to getUser(): the Auth
+  // server checks it, a network call (auth-js GoTrueClient.getClaims).
   // ponytail: a signed-out or banned user's JWT stays valid until it expires (1 h); switch
   // back to getUser() if immediate revocation ever matters more than ~100-600 ms per call.
   const { data, error } = await supabase.auth.getClaims().catch(badJwtAsUnauthorized)

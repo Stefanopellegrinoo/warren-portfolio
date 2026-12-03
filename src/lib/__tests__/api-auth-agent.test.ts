@@ -9,6 +9,7 @@ vi.mock('next/headers', () => ({ headers: () => reqHeaders }))
 
 const getClaims = vi.fn()
 let rows: Record<string, string> = {}
+let lookupError: unknown = null
 const lookups = vi.fn()
 vi.mock('@/lib/supabase-server', () => ({
   createServerClientInstance: () => ({ auth: { getClaims } }),
@@ -16,6 +17,7 @@ vi.mock('@/lib/supabase-server', () => ({
     from: () => ({ select: () => ({ eq: (_c: string, hash: string) => ({
       maybeSingle: async () => {
         lookups(hash)
+        if (lookupError) return { data: null, error: lookupError }
         return { data: rows[hash] ? { user_id: rows[hash] } : null, error: null }
       },
     }) }) }),
@@ -61,6 +63,7 @@ async function failure(result: Awaited<ReturnType<typeof requireUser>>) {
 
 beforeEach(() => {
   rows = {}
+  lookupError = null
   reqHeaders = new Headers()
   lookups.mockReset()
   createClient.mockReset()
@@ -151,6 +154,26 @@ describe('requireUser({ agentRead: true }) with a personal token', () => {
 
     expect(await failure(await requireUser({ agentRead: true }))).toEqual({ status: 503, body: { error: 'Los tokens de agente no están configurados.' } })
     expect(createClient).not.toHaveBeenCalled()
+  })
+
+  it.each([
+    ['a database error', { message: 'connection terminated', code: '08006' }],
+    ['migration 056 not applied', { message: 'Could not find the table \'public.agent_tokens\' in the schema cache', code: 'PGRST205' }],
+  ])('answers 503, never 401, when the token owner lookup fails (%s), logging without the token', async (_label, error) => {
+    lookupError = error
+    const { token } = tokenOf('owner-h')
+    send(token)
+    const log = vi.spyOn(console, 'error').mockImplementation(() => {})
+
+    expect(await failure(await requireUser({ agentRead: true }))).toEqual({
+      status: 503,
+      body: { error: 'No pudimos verificar el token. Probá de nuevo en un rato.' },
+    })
+    expect(createClient).not.toHaveBeenCalled()
+    expect(rateLimit).not.toHaveBeenCalledWith('rl:user:owner-h', 300, 60)
+    expect(log).toHaveBeenCalled()
+    expect(JSON.stringify(log.mock.calls)).not.toContain(token)
+    expect(JSON.stringify(log.mock.calls)).toContain((error as { message: string }).message)
   })
 
   it('applies the same per-user limit as a session (429)', async () => {
