@@ -13,8 +13,12 @@ import type { ChatMessage, ToolCall } from './types'
 // (so RLS applies) and yields the SSE events the route forwards.
 
 const MAX_STEPS = 6
+// ponytail: 12 executed tool calls per request, counted across all steps (a step can return any number of calls and
+// the per-user rate limits count requests, not tools). Skipped calls get an error result so the model can answer.
+const MAX_TOOL_CALLS = 12
 const HISTORY_ROWS = 40
 const TITLE_CHARS = 60
+const TOOL_LIMIT = { error: 'Llegué al límite de consultas para esta respuesta; respondé con lo que ya tenés.' }
 const STEP_LIMIT = 'El asistente necesitó demasiados pasos; probá con una pregunta más concreta.'
 
 export interface ChatContext {
@@ -168,6 +172,7 @@ export async function* streamAssistant(o: StreamAssistantOptions): AsyncGenerato
 
     const messages: ChatMessage[] = [...history, { role: 'user', content: o.message }]
     const system = buildSystemPrompt(o.context)
+    let executed = 0
 
     for (let step = 0; step < MAX_STEPS; step++) {
       let text = ''
@@ -194,8 +199,12 @@ export async function* streamAssistant(o: StreamAssistantOptions): AsyncGenerato
       messages.push({ role: 'assistant', content: text, toolCalls: calls })
       const rows: { role: 'assistant' | 'tool'; content: unknown }[] = [{ role: 'assistant', content: { text, toolCalls: calls } }]
       for (const c of calls) {
-        yield { type: 'tool', name: c.name }
-        const result = await executeTool(c.name, c.input, { supabase, userId })
+        const skip = executed >= MAX_TOOL_CALLS
+        if (!skip) {
+          executed++
+          yield { type: 'tool', name: c.name }
+        }
+        const result = skip ? TOOL_LIMIT : await executeTool(c.name, c.input, { supabase, userId })
         const r = obj(result)
         const proposal = c.name === 'propose_price_alert' && r.valid === true
         if (proposal) yield { type: 'alert_proposal', proposalId: c.id, alert: r.alert }

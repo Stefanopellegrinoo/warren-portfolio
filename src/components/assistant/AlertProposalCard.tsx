@@ -10,6 +10,7 @@ import type { AlertCreate } from '@/lib/chart/alert-condition'
 
 const RESOLVED = 'Esa propuesta ya se resolvió.'
 const CREATE_FAILED = 'No se pudo crear la alerta.'
+const UNKNOWN = 'No pude confirmar si la alerta se creó. Revisá tus alertas antes de crearla de nuevo.'
 
 export type ProposalStatus = 'pending' | 'created' | 'cancelled'
 export interface Proposal { proposalId: string; alert: AlertCreate; status: ProposalStatus }
@@ -18,7 +19,7 @@ export interface Proposal { proposalId: string; alert: AlertCreate; status: Prop
  * An alert the model proposed (odd/tasks/ai-assistant.md S5). Nothing is created until "Crear alerta" is
  * clicked, and that claims the proposal first (PATCH created, so a reopened chat or a second click cannot create it
  * twice), then POSTs its `alert` to the existing price-alerts route, which validates it, and reverts the claim
- * (PATCH pending) if the alert was not created.
+ * (PATCH pending) only when it answered 4xx (certainly not created); on a 5xx or a network failure the outcome is unknown.
  */
 export default function AlertProposalCard({ chatId, proposal }: { chatId: string; proposal: Proposal }) {
   const [status, setStatus] = useState<ProposalStatus>(proposal.status)
@@ -40,10 +41,14 @@ export default function AlertProposalCard({ chatId, proposal }: { chatId: string
     }
     const r = await api<unknown>('/api/price-alerts', { method: 'POST', body: alert })
     if (!r.ok) {
+      setBusy(false)
+      // A 5xx or a lost response may hide a created alert (the insert can succeed and a later step throw): keep the
+      // claim, show no buttons and let the user check their alerts. Only a 4xx proves nothing was created.
+      if (r.status < 400 || r.status >= 500) { setError(UNKNOWN); setResolved(true); return }
       // ponytail: if this revert fails too, the stored proposal says created with no alert behind it (buttons stay
       // visible this session; a reopened chat shows it as created). Upgrade path: create the alert server-side.
       await resolve('pending')
-      setBusy(false); setError(r.status === 0 ? CREATE_FAILED : r.error)
+      setError(r.error)
       return
     }
     setBusy(false); setStatus('created')

@@ -78,6 +78,9 @@ Answers you may see:
   - `La respuesta del proveedor se cortó.`
   - `No se pudo obtener la lista de modelos del proveedor.` ("Cargar modelos" only)
 - Step limit: `El asistente necesitó demasiados pasos; probá con una pregunta más concreta.` (the assistant stops after 6 model calls in one answer).
+- Tool limit: a single answer runs at most 12 tool calls, counted across its steps. Calls beyond that are not executed; the model gets `Llegué al límite de consultas para esta respuesta; respondé con lo que ya tenés.` as their result and answers with what it has.
+- Alert card, shown under the proposal:
+  - `No pude confirmar si la alerta se creó. Revisá tus alertas antes de crearla de nuevo.`: creating the alert failed with a server error or lost connection, so it may exist. The proposal stays resolved, without buttons, to avoid a duplicate: check "Alertas" before asking again. If the server answers 4xx (invalid alert, rate limit), the alert was not created: the message is shown and "Crear alerta" works again.
 
 ## Streaming behind a proxy
 

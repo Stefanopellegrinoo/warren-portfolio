@@ -106,28 +106,38 @@ describe('AlertProposalCard', () => {
     expect(enabled(el)).toEqual([['Crear alerta', true], ['Cancelar', true]])
   })
 
-  it('a rejected alert shows the error, reverts the claim with PATCH pending and re-enables the buttons', async () => {
-    const { el, calls, click } = await mount('pending', (url, init) => init?.method === 'POST' ? json({ error: 'El valor de la alerta tiene que ser un número' }, 400) : new Response(null, { status: 204 }))
+  // The POST answered 4xx (validation, rate limit): the alert certainly was not created, so the claim is reverted.
+  it.each([[400, 'El valor de la alerta tiene que ser un número'], [429, 'Hiciste demasiados pedidos seguidos. Esperá un minuto y probá de nuevo.']])('a POST %i shows the error, reverts the claim with PATCH pending and re-enables the buttons', async (status, error) => {
+    const { el, calls, click } = await mount('pending', (url, init) => init?.method === 'POST' ? json({ error }, status) : new Response(null, { status: 204 }))
     await click('Crear alerta')
     expect(calls).toEqual([
       { url: PATCH_URL, method: 'PATCH', body: { status: 'created' } },
       { url: '/api/price-alerts', method: 'POST', body: alert },
       { url: PATCH_URL, method: 'PATCH', body: { status: 'pending' } },
     ])
-    expect(el.querySelector('[role="alert"]')?.textContent).toBe('El valor de la alerta tiene que ser un número')
+    expect(el.querySelector('[role="alert"]')?.textContent).toBe(error)
     expect(enabled(el)).toEqual([['Crear alerta', true], ['Cancelar', true]])
     expect(toast.success).not.toHaveBeenCalled()
   })
 
-  it('a POST network failure shows the generic message and reverts', async () => {
-    const { el, calls, click } = await mount('pending', (url, init) => { if (init?.method === 'POST') throw new Error('offline'); return new Response(null, { status: 204 }) })
+  // A 5xx or a lost response may hide a created alert (the insert can succeed and a later step throw): never re-arm the buttons.
+  const UNKNOWN = 'No pude confirmar si la alerta se creó. Revisá tus alertas antes de crearla de nuevo.'
+  it.each([
+    ['a POST 500', () => json({ error: 'No se pudo completar la operación' }, 500)],
+    ['a POST fetch that throws', () => { throw new Error('offline') }],
+  ])('%s keeps the proposal created, without buttons, says the outcome is unknown and does not revert', async (_n, post) => {
+    const { el, calls, click } = await mount('pending', (url, init) => init?.method === 'POST' ? post() : new Response(null, { status: 204 }))
     await click('Crear alerta')
-    expect(calls.map(c => [c.method, c.body && (c.body as { status?: string }).status])).toEqual([['PATCH', 'created'], ['POST', undefined], ['PATCH', 'pending']])
-    expect(el.querySelector('[role="alert"]')?.textContent).toBe('No se pudo crear la alerta.')
-    expect(enabled(el)).toEqual([['Crear alerta', true], ['Cancelar', true]])
+    expect(calls).toEqual([
+      { url: PATCH_URL, method: 'PATCH', body: { status: 'created' } },
+      { url: '/api/price-alerts', method: 'POST', body: alert },
+    ])
+    expect(el.querySelector('[role="alert"]')?.textContent).toBe(UNKNOWN)
+    expect(el.querySelectorAll('button')).toHaveLength(0)
+    expect(toast.success).not.toHaveBeenCalled()
   })
 
-  it('keeps the buttons visible when the revert itself fails', async () => {
+  it('a rejected alert whose revert fails keeps the buttons visible and the error', async () => {
     const { el, calls, click } = await mount('pending', (url, init) => {
       if (init?.method === 'POST') return json({ error: 'Límite de alertas' }, 400)
       return (JSON.parse(String(init?.body)) as { status: string }).status === 'created' ? new Response(null, { status: 204 }) : json({ error: 'down' }, 500)
