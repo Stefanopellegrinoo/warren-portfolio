@@ -165,4 +165,24 @@ describe('mintAgentJwt', () => {
     expect(agentTokensConfigured()).toBe(false)
     expect(mintAgentJwt('owner-jwt-4')).toBeNull()
   })
+
+  it('logs an unusable key once per value, not on every token request', () => {
+    vi.stubEnv('SUPABASE_AGENT_JWK', '{not json, once')
+    const log = vi.spyOn(console, 'error').mockImplementation(() => {})
+    log.mockClear() // the spy is shared with the earlier tests of this file
+
+    for (let i = 0; i < 3; i++) {
+      expect(agentTokensConfigured()).toBe(false)
+      expect(mintAgentJwt('owner-jwt-5')).toBeNull()
+    }
+    expect(log).toHaveBeenCalledTimes(1)
+
+    // A changed value is parsed again (and logged again); a fixed one starts working.
+    vi.stubEnv('SUPABASE_AGENT_JWK', '{not json, twice')
+    expect(agentTokensConfigured()).toBe(false)
+    expect(log).toHaveBeenCalledTimes(2)
+    vi.stubEnv('SUPABASE_AGENT_JWK', testKey('fixed').privateJwk)
+    expect(agentTokensConfigured()).toBe(true)
+    expect(log).toHaveBeenCalledTimes(2)
+  })
 })

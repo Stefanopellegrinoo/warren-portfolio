@@ -8,7 +8,8 @@ import AgentsPage from '../page'
 afterEach(() => { vi.unstubAllGlobals(); document.body.innerHTML = '' })
 
 const TOKEN = 'wpt_' + 'A'.repeat(43)
-const existing = { id: 't1', name: 'Claude', prefix: 'abc123', created_at: '2026-11-20T15:00:00Z' }
+const existing = { id: 't1', name: 'Claude', prefix: 'abc123', // Noon on the 20th in the process's own timezone, so the rendered date is the same anywhere.
+  created_at: new Date(2026, 10, 20, 12).toISOString() }
 const json = (body: unknown, status = 200) => new Response(JSON.stringify(body), { status })
 
 type Handler = (url: string, init?: RequestInit) => Response | Promise<Response>

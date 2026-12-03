@@ -164,6 +164,17 @@ describe('warren CLI errors', () => {
     expect(seen).toEqual([])
   })
 
+  it('quote accepts 50 tickers but 51 is a usage error, exit 2, with no request', async () => {
+    const tickers = (n: number) => Array.from({ length: n }, (_, i) => `T${i}`)
+    expect((await run(['quote', ...tickers(50)])).code).toBe(0)
+    expect(seen).toHaveLength(1)
+
+    seen = []
+    const r = await run(['quote', ...tickers(51)])
+    expect(r).toEqual({ code: 2, stdout: '', stderr: '{"error":"quote takes at most 50 tickers (got 51)","status":0}\n' })
+    expect(seen).toEqual([])
+  })
+
   it('an unknown option is a usage error, exit 2', async () => {
     const r = await run(['alerts', '--foo'])
     expect(r.code).toBe(2)
