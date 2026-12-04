@@ -403,6 +403,20 @@ describe('idle timeout', () => {
     expect(events.map(e => e.type)).toEqual(['text', 'text', 'text', 'text', 'text', 'done'])
   })
 
+  it('a slow consumer does not time out a body that already delivered everything: backpressure is not idle time', async () => {
+    fetchMock.mockImplementation(async (_u: string, init: RequestInit) => new Response(bodyOn(init, c => {
+      for (const w of ['a', 'b', 'c']) c.enqueue(enc(chunk({ content: w })))
+      c.enqueue(enc(chunk({}, 'stop') + 'data: [DONE]\n\n'))
+      c.close()
+    })))
+    const events: { type: string }[] = []
+    for await (const e of streamChat({ ...base, providerId: 'opencode-go', timeoutMs: 30 })) {
+      events.push(e)
+      if (events.length === 1) await sleep(120) // far longer than timeoutMs, with the whole body already sent
+    }
+    expect(events.map(e => e.type)).toEqual(['text', 'text', 'text', 'done'])
+  })
+
   it('does not time out an answer that finishes in time, and leaves no pending timer', async () => {
     vi.useFakeTimers()
     try {

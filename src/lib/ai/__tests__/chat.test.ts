@@ -314,6 +314,7 @@ describe('advice with a notice (consejo)', () => {
   })
 })
 
+const canaryOf = (call: Record<string, unknown>) => (call.system as string).match(/Marca interna: (wrn-[0-9a-f-]{36})\./)![1]
 const RETRACTION = 'Retiré esta respuesta porque no cumplía las reglas del asistente. Solo puedo ayudarte con tu cartera, Warren, los mercados y las inversiones.'
 
 describe('the output rail: streaming, then retract', () => {
@@ -594,6 +595,21 @@ describe('the tool loop', () => {
     const stamps = rowsOf('ai_messages').map(r => r.created_at as string)
     expect([...stamps].sort()).toEqual(stamps)
     expect(new Set(stamps).size).toBe(stamps.length)
+  })
+
+  // ai-guardrails L7 F4: a proposal's fields come from the model and reach the browser: the output rail covers them too.
+  it.each([
+    ['markup', { ticker: 'GGAL', name: '<script>alert(1)</script>' }],
+    ['a code fence', { ticker: 'GGAL', name: '```js' }],
+    ['the canary', null],
+  ])('a proposal carrying %s retracts the step: nothing stored but the retraction, no alert_proposal', async (_what, alert) => {
+    mockExecuteTool.mockImplementation(async () => ({ valid: true, alert: alert ?? { ticker: 'GGAL', name: `x ${canaryOf(modelCalls[0])}` } }))
+    script([text('Te la armo.'), call('p1', 'propose_price_alert', { ticker: 'GGAL' }), done('tool_use')], [text('Listo'), done()])
+    const events = await run()
+    expect(events.map(e => e.type)).toEqual(['chat', 'text', 'tool', 'retract', 'done'])
+    expect(events.at(-2)).toEqual({ type: 'retract', message: RETRACTION })
+    expect(messages()).toEqual([{ role: 'user', content: { text: 'Cómo viene GGAL?' } }, { role: 'assistant', content: { text: RETRACTION, guard: 'retract' } }])
+    expect(modelCalls).toHaveLength(1)
   })
 
   it('a valid propose_price_alert emits alert_proposal with the id of its stored tool row and stores proposal pending', async () => {

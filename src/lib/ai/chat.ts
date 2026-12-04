@@ -280,6 +280,17 @@ export async function* streamAssistant(o: StreamAssistantOptions): AsyncGenerato
         messages.push({ role: 'tool', toolCallId: c.id, name: c.name, content: JSON.stringify(result) })
         rows.push({ id, role: 'tool', content: { toolCallId: c.id, name: c.name, result, ...(proposal ? { proposal: { status: 'pending' } } : {}) } })
       }
+      // A proposal's fields come from the model and reach the browser: the output rail covers them too.
+      // The step's rows are dropped, the retraction is what is stored.
+      if (proposals.some(p => p.type === 'alert_proposal' && violatesOutput(JSON.stringify(p.alert), canary))) {
+        await insert([{ role: 'assistant', content: { text: RETRACTION, guard: 'retract' } }])
+        await touch()
+        if (!signal.aborted) {
+          yield { type: 'retract', message: RETRACTION }
+          yield { type: 'done' }
+        }
+        return
+      }
       await insert(rows)
       yield* proposals
       await touch()

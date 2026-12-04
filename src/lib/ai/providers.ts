@@ -334,11 +334,13 @@ export async function* streamChat(o: StreamChatOptions): AsyncGenerator<StreamEv
       return yield { type: 'error', status: res.status, message: httpMessage(res.status) }
     }
     if (!res.body) return yield { type: 'error', message: NETWORK_ERROR }
-    // Every chunk re-arms the timer: a long but steady stream never times out.
+    // Every chunk re-arms the timer: a long but steady stream never times out. The readable side buffers without
+    // limit, so a slow consumer's backpressure never stalls the transform: the timer measures the network only.
     const stream = res.body.pipeThrough(new TransformStream<Uint8Array, Uint8Array>({
       start: c => { guardBody = c },
       transform: (chunk, c) => { arm(); c.enqueue(chunk) },
-    }))
+      flush: () => clearTimeout(timer), // the body is complete: only the consumer is left, and it is not the provider's silence
+    }, undefined, { highWaterMark: Infinity }))
     try {
       yield* p.api === 'anthropic' ? anthropicEvents(stream) : openaiEvents(stream)
     } catch {

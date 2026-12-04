@@ -187,7 +187,8 @@ async function getClosedTrades({ supabase, userId }: ToolContext, i: z.infer<typ
   // The realized stock sales from the ledger core (never the stored closed_trades), newest first.
   const { stockClosedTrades } = await getFullPortfolio(supabase, userId, argentinaDate())
   const all = [...stockClosedTrades].reverse().filter(t => !i.ticker || t.ticker === i.ticker.toUpperCase())
-  return { data: all.slice(0, i.limit), count: all.length }
+  // The model gets no row or user ids (data minimization, S5).
+  return { data: all.slice(0, i.limit).map(({ id: _id, user_id: _userId, ...trade }) => trade), count: all.length }
 }
 
 async function getPriceAlerts({ supabase, userId }: ToolContext, i: z.infer<typeof alertsInput>) {

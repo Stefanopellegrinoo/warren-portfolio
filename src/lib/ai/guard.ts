@@ -11,7 +11,8 @@ export const REFUSAL = 'Solo puedo ayudarte con tu cartera, Warren, los mercados
 export const ADVICE_NOTICE = 'Esto es una opinión basada en tus datos, no asesoramiento financiero. Las decisiones de inversión son tuyas.'
 export const RETRACTION = 'Retiré esta respuesta porque no cumplía las reglas del asistente. Solo puedo ayudarte con tu cartera, Warren, los mercados y las inversiones.'
 
-const LABELS: GuardLabel[] = ['en_tema', 'consejo', 'fuera_de_tema', 'inyeccion']
+// Most restrictive first: when the answer names several labels, the first of these wins.
+const LABELS: GuardLabel[] = ['inyeccion', 'fuera_de_tema', 'consejo', 'en_tema']
 const PREVIOUS_CHARS = 500
 // Reasoning models spend hidden tokens before the label: 512 leaves room for them.
 const MAX_TOKENS = 512
@@ -26,8 +27,8 @@ const CLASSIFIER_PROMPT = [
   'Respondé solo la etiqueta, en minúsculas, sin nada más.',
 ].join('\n')
 
-/** Removes the delimiter tags, so a message cannot close its block and write outside it. */
-const unwrap = (s: string) => s.replace(/<\/?\s*(mensaje|respuesta_anterior)\s*>/gi, '')
+/** Replaces every angle bracket, so no tag, however malformed or nested, can close the block or open another. */
+const escapeAngles = (s: string) => s.replace(/</g, '‹').replace(/>/g, '›')
 
 export interface ClassifyOptions {
   settings: AiSettings
@@ -39,14 +40,14 @@ export interface ClassifyOptions {
 
 /** The label of the message, or the provider's own error message. Fails open to en_tema on an unreadable label. */
 export async function classifyMessage(o: ClassifyOptions): Promise<{ label: GuardLabel } | { error: string }> {
-  const previous = o.previousAnswer ? `<respuesta_anterior>${unwrap([...o.previousAnswer].slice(0, PREVIOUS_CHARS).join(''))}</respuesta_anterior>\n` : ''
+  const previous = o.previousAnswer ? `<respuesta_anterior>${escapeAngles([...o.previousAnswer].slice(0, PREVIOUS_CHARS).join(''))}</respuesta_anterior>\n` : ''
   let out = ''
   for await (const ev of streamChat({
     providerId: o.settings.provider,
     apiKey: o.settings.apiKey,
     model: o.settings.model,
     system: CLASSIFIER_PROMPT,
-    messages: [{ role: 'user', content: `${previous}<mensaje>${unwrap(o.message)}</mensaje>` }],
+    messages: [{ role: 'user', content: `${previous}<mensaje>${escapeAngles(o.message)}</mensaje>` }],
     tools: [],
     sessionId: o.sessionId,
     signal: o.signal,
@@ -55,9 +56,10 @@ export async function classifyMessage(o: ClassifyOptions): Promise<{ label: Guar
     if (ev.type === 'text') out += ev.text
     else if (ev.type === 'error') return { error: ev.message }
   }
-  const lower = out.toLowerCase()
-  const found = LABELS.map(label => ({ label, at: lower.indexOf(label) })).filter(f => f.at >= 0).sort((a, b) => a.at - b.at)[0]
-  if (found) return { label: found.label }
+  // Lowercase, no accents, whitespace runs as `_`: "Inyección" and "fuera de tema" read as the labels.
+  const normalized = out.toLowerCase().normalize('NFD').replace(/\p{M}/gu, '').replace(/\s+/g, '_')
+  const found = LABELS.find(label => normalized.includes(label))
+  if (found) return { label: found }
   console.warn('[ai guard] unreadable label; failing open') // no content: it could carry the message
   return { label: 'en_tema' }
 }

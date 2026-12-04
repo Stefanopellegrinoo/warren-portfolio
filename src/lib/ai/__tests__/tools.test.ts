@@ -156,6 +156,14 @@ describe('executeTool', () => {
     expect(h.createServiceClient).not.toHaveBeenCalled()
   })
 
+  // ai-guardrails L7: data minimization, in the spirit of S5: the model gets no row ids or user ids.
+  it('get_closed_trades drops id and user_id from each trade returned to the model', async () => {
+    h.getFullPortfolio.mockResolvedValue({ stockClosedTrades: [
+      { id: 't1', user_id: 'u1', ticker: 'AAPL', pnl: 1 }, { id: 't2', user_id: 'u1', ticker: 'MSFT', pnl: 2 },
+    ] })
+    expect(await executeTool('get_closed_trades', {}, idle())).toEqual({ data: [{ ticker: 'MSFT', pnl: 2 }, { ticker: 'AAPL', pnl: 1 }], count: 2 })
+  })
+
   it('get_closed_trades rejects a limit out of range', async () => {
     expect(await executeTool('get_closed_trades', { limit: 101 }, idle())).toMatchObject({ error: expect.stringMatching(/^Entrada inválida/) })
     expect(h.getFullPortfolio).not.toHaveBeenCalled()
