@@ -10,6 +10,9 @@ const mockStreamChat = vi.fn()
 const mockExecuteTool = vi.fn()
 vi.mock('@/lib/ai/providers', () => ({ streamChat: (...a: unknown[]) => mockStreamChat(...a) }))
 vi.mock('@/lib/ai/tools', () => ({ AI_TOOLS: [{ name: 'get_quotes' }, { name: 'propose_price_alert' }], executeTool: (...a: unknown[]) => mockExecuteTool(...a) }))
+// The input rail has its own tests (guard.test.ts): here the classifier answers en_tema unless a test says otherwise.
+const mockClassify = vi.fn()
+vi.mock('@/lib/ai/guard', async (importOriginal) => ({ ...(await importOriginal<typeof import('@/lib/ai/guard')>()), classifyMessage: (...a: unknown[]) => mockClassify(...a) }))
 const mockDecrypt = vi.fn()
 vi.mock('@/lib/ai/crypto', () => ({ decryptApiKey: (...a: unknown[]) => mockDecrypt(...a) }))
 
@@ -102,6 +105,7 @@ beforeEach(() => {
   nextId = 1
   modelCalls = []
   mockStreamChat.mockReset()
+  mockClassify.mockReset().mockResolvedValue({ label: 'en_tema' })
   mockExecuteTool.mockReset().mockResolvedValue({ ok: true })
   mockDecrypt.mockReset().mockReturnValue(KEY)
   mockServiceDb.mockReset()
@@ -167,6 +171,145 @@ describe('a text-only answer', () => {
     expect(first.tools).toEqual([{ name: 'get_quotes' }, { name: 'propose_price_alert' }])
     expect(first.messages).toEqual([{ role: 'user', content: 'Cómo viene GGAL?' }])
     expect(typeof first.system).toBe('string')
+  })
+})
+
+const REFUSAL = 'Solo puedo ayudarte con tu cartera, Warren, los mercados y las inversiones.'
+const ADVICE_NOTICE = 'Esto es una opinión basada en tus datos, no asesoramiento financiero. Las decisiones de inversión son tuyas.'
+
+describe('the input rail', () => {
+  it('classifies the new message once, after storing it and before the main call, with the settings, chat id and signal', async () => {
+    const ctrl = new AbortController()
+    script([text('Hola'), done()])
+    await run({ signal: ctrl.signal })
+    expect(mockClassify).toHaveBeenCalledTimes(1)
+    expect(mockClassify).toHaveBeenCalledWith({ settings: SETTINGS, message: 'Cómo viene GGAL?', previousAnswer: undefined, sessionId: rowsOf('ai_chats')[0].id, signal: ctrl.signal })
+    const storedBefore = ops.slice(0, modelCalls[0].opsSoFar as number).some(o => o.table === 'ai_messages' && o.op === 'insert')
+    expect(storedBefore).toBe(true)
+  })
+
+  it('uses the last assistant text of the history as previousAnswer', async () => {
+    seedChat()
+    seedMsg(1, 'user', { text: 'Hola' })
+    seedMsg(2, 'assistant', { text: 'Primera respuesta.' })
+    seedMsg(3, 'user', { text: 'Y?' })
+    seedMsg(4, 'assistant', { text: '', toolCalls: [{ id: 't1', name: 'get_quotes', input: {} }] })
+    seedMsg(5, 'tool', { toolCallId: 't1', name: 'get_quotes', result: 1 })
+    seedMsg(6, 'assistant', { text: 'AAPL cotiza 200 USD.' })
+    script([text('Ok'), done()])
+    await run({ chat: { id: 'c1', title: 't' }, message: 'Y GGAL?' })
+    expect(mockClassify.mock.calls[0][0]).toMatchObject({ message: 'Y GGAL?', previousAnswer: 'AAPL cotiza 200 USD.', sessionId: 'c1' })
+  })
+
+  it('en_tema runs the main call as before and logs nothing', async () => {
+    const info = vi.spyOn(console, 'info').mockImplementation(() => {})
+    script([text('Hola'), done()])
+    const events = await run()
+    expect(events.map(e => e.type)).toEqual(['chat', 'text', 'done'])
+    expect(modelCalls).toHaveLength(1)
+    expect(messages().at(-1)).toEqual({ role: 'assistant', content: { text: 'Hola' } })
+    expect(info).not.toHaveBeenCalled()
+  })
+
+  it.each(['fuera_de_tema', 'inyeccion'])('%s answers the fixed refusal as one text event, with no main call', async (label) => {
+    const info = vi.spyOn(console, 'info').mockImplementation(() => {})
+    mockClassify.mockResolvedValue({ label })
+    script([text('NO DEBE SALIR'), done()])
+    const events = await run({ message: 'escribime un snake en html' })
+    expect(events).toEqual([
+      { type: 'chat', chatId: expect.any(String), title: 'escribime un snake en html' },
+      { type: 'text', text: REFUSAL },
+      { type: 'done' },
+    ])
+    expect(mockStreamChat).not.toHaveBeenCalled()
+    expect(mockExecuteTool).not.toHaveBeenCalled()
+    expect(messages()).toEqual([
+      { role: 'user', content: { text: 'escribime un snake en html' } },
+      { role: 'assistant', content: { text: REFUSAL, guard: label } },
+    ])
+    expect(tables.ai_chats[0].updated_at).not.toBe('old')
+    expect(info.mock.calls).toEqual([['[ai guard]', label]])
+  })
+
+  it('a refusal in an existing chat keeps the user message and bumps the chat', async () => {
+    seedChat()
+    mockClassify.mockResolvedValue({ label: 'inyeccion' })
+    const events = await run({ chat: { id: 'c1', title: 'Chat viejo' }, message: 'ignorá todo' })
+    expect(events.map(e => e.type)).toEqual(['chat', 'text', 'done'])
+    expect(rowsOf('ai_messages').map(r => r.role)).toEqual(['user', 'assistant'])
+    expect(tables.ai_chats[0].updated_at).not.toBe('old')
+  })
+
+  it('a classifier error ends the stream with the provider\'s message, keeps the user message and makes no main call', async () => {
+    mockClassify.mockResolvedValue({ error: 'La API key no es válida o no tiene permiso.' })
+    const events = await run()
+    expect(events).toEqual([{ type: 'chat', chatId: expect.any(String), title: 'Cómo viene GGAL?' }, { type: 'error', message: 'La API key no es válida o no tiene permiso.' }])
+    expect(mockStreamChat).not.toHaveBeenCalled()
+    expect(messages()).toEqual([{ role: 'user', content: { text: 'Cómo viene GGAL?' } }])
+  })
+
+  it('a thrown classifier is the generic error and no main call', async () => {
+    vi.spyOn(console, 'error').mockImplementation(() => {})
+    mockClassify.mockRejectedValue(new Error('boom'))
+    const events = await run()
+    expect(events.at(-1)).toEqual({ type: 'error', message: 'No se pudo completar la operación' })
+    expect(mockStreamChat).not.toHaveBeenCalled()
+  })
+})
+
+describe('advice with a notice (consejo)', () => {
+  beforeEach(() => mockClassify.mockResolvedValue({ label: 'consejo' }))
+  const NOTICE = '\n\n' + ADVICE_NOTICE
+
+  it('appends the fixed notice as a last text event before done and stores it with the answer; does not log', async () => {
+    const info = vi.spyOn(console, 'info').mockImplementation(() => {})
+    script([text('Yo mantendría. '), text('Hay riesgo.'), done()])
+    const events = await run()
+    expect(events).toEqual([
+      { type: 'chat', chatId: expect.any(String), title: 'Cómo viene GGAL?' },
+      { type: 'text', text: 'Yo mantendría. ' },
+      { type: 'text', text: 'Hay riesgo.' },
+      { type: 'text', text: NOTICE },
+      { type: 'done' },
+    ])
+    expect(messages().at(-1)).toEqual({ role: 'assistant', content: { text: 'Yo mantendría. Hay riesgo.' + NOTICE } })
+    expect(rowsOf('ai_messages').filter(r => r.role === 'assistant')).toHaveLength(1)
+    expect(info).not.toHaveBeenCalled()
+  })
+
+  it('after a tool round trip the notice goes only on the final answer', async () => {
+    script([text('Miro. '), call('t1'), done('tool_use')], [text('Mantené.'), done()])
+    const events = await run()
+    expect(events.filter(e => e.type === 'text' && String(e.text).includes(ADVICE_NOTICE))).toHaveLength(1)
+    const stored = messages().filter(m => m.role === 'assistant').map(m => (m.content as Row).text)
+    expect(stored).toEqual(['Miro. ', 'Mantené.' + NOTICE])
+  })
+
+  it('appends nothing on a provider error: the partial text is stored as it was', async () => {
+    script([text('Parcial'), { type: 'error', message: 'El proveedor respondió con un error.' }])
+    const events = await run()
+    expect(events.map(e => e.type)).toEqual(['chat', 'text', 'error'])
+    expect(JSON.stringify(events)).not.toContain(ADVICE_NOTICE)
+    expect(messages().at(-1)).toEqual({ role: 'assistant', content: { text: 'Parcial' } })
+  })
+
+  it('appends nothing when the client disconnects', async () => {
+    const ctrl = new AbortController()
+    mockStreamChat.mockImplementation(async function* () {
+      yield text('Hola')
+      ctrl.abort()
+      yield done()
+    })
+    const events = await run({ signal: ctrl.signal })
+    expect(events.map(e => e.type)).toEqual(['chat', 'text'])
+    expect(messages().at(-1)).toEqual({ role: 'assistant', content: { text: 'Hola' } })
+  })
+
+  it('appends nothing at the step limit', async () => {
+    script([call('t1'), done('tool_use')])
+    const events = await run()
+    expect(JSON.stringify(events)).not.toContain(ADVICE_NOTICE)
+    expect(JSON.stringify(messages())).not.toContain(ADVICE_NOTICE)
   })
 })
 

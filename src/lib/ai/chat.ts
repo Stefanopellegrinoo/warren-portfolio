@@ -4,6 +4,7 @@ import { createServiceClient } from '@/lib/supabase-server'
 import { GENERIC_ERROR } from '@/lib/api/errors'
 import { argentinaDate } from '@/lib/utils'
 import { decryptApiKey } from './crypto'
+import { ADVICE_NOTICE, classifyMessage, REFUSAL } from './guard'
 import { streamChat } from './providers'
 import { AI_TOOLS, executeTool } from './tools'
 import type { ChatMessage, ToolCall } from './types'
@@ -183,6 +184,22 @@ export async function* streamAssistant(o: StreamAssistantOptions): AsyncGenerato
     await insert([{ role: 'user', content: { text: o.message, ...(o.context ? { context: o.context } : {}) } }])
     await touch()
 
+    const previousAnswer = history.findLast(m => m.role === 'assistant' && m.content)?.content
+    const verdict = await classifyMessage({ settings, message: o.message, previousAnswer, sessionId: chatId, signal })
+    if ('error' in verdict) {
+      yield { type: 'error', message: verdict.error }
+      return
+    }
+    const { label } = verdict
+    if (label === 'fuera_de_tema' || label === 'inyeccion') {
+      console.info('[ai guard]', label) // the label only: never the message
+      yield { type: 'text', text: REFUSAL }
+      await insert([{ role: 'assistant', content: { text: REFUSAL, guard: label } }])
+      await touch()
+      yield { type: 'done' }
+      return
+    }
+
     const messages: ChatMessage[] = [...history, { role: 'user', content: o.message }]
     const canary = `wrn-${randomUUID()}`
     const system = buildSystemPrompt(o.context, canary)
@@ -203,6 +220,12 @@ export async function* streamAssistant(o: StreamAssistantOptions): AsyncGenerato
 
       // The client left: keep what it saw and stop; nothing is listening for more events.
       if (signal.aborted || failure !== undefined || !calls.length) {
+        // An opinion carries the fixed notice, written by the server: only on a finished answer.
+        if (label === 'consejo' && !signal.aborted && failure === undefined) {
+          const notice = `\n\n${ADVICE_NOTICE}`
+          yield { type: 'text', text: notice }
+          text += notice
+        }
         if (text) await insert([{ role: 'assistant', content: { text } }])
         await touch()
         if (signal.aborted) return
