@@ -99,6 +99,26 @@ describe('anthropic stream', () => {
     expect(body.messages[0].content).toEqual([{ type: 'tool_use', id: 'c1', name: 't', input: {} }])
   })
 
+  it('drops assistant turns with no text and no tool calls (Anthropic rejects empty content); the API merges the user turns around them', async () => {
+    fetchMock.mockResolvedValue(sseResponse(ev('message_delta', { delta: { stop_reason: 'end_turn' } })))
+    await run([
+      { role: 'user', content: 'Uno' },
+      { role: 'assistant', content: '' },
+      { role: 'user', content: 'Dos' },
+      { role: 'assistant', content: '  \n' },
+      { role: 'user', content: 'Tres' },
+      { role: 'assistant', content: 'Con texto' },
+      { role: 'assistant', content: '', toolCalls: [{ id: 'c1', name: 't', input: {} }] },
+    ])
+    expect(requestOf().body.messages).toEqual([
+      { role: 'user', content: 'Uno' },
+      { role: 'user', content: 'Dos' },
+      { role: 'user', content: 'Tres' },
+      { role: 'assistant', content: 'Con texto' },
+      { role: 'assistant', content: [{ type: 'tool_use', id: 'c1', name: 't', input: {} }] },
+    ])
+  })
+
   it('passes the abort signal to fetch', async () => {
     fetchMock.mockResolvedValue(sseResponse(ev('message_delta', { delta: { stop_reason: 'end_turn' } })))
     const ctl = new AbortController()
@@ -226,6 +246,27 @@ describe('openai-compatible stream (opencode-go)', () => {
       { type: 'tool_call', call: { id: 'call_b', name: 'get_quotes', input: {} } },
       { type: 'done', stopReason: 'tool_use' },
     ])
+  })
+
+  it.each(['stop', 'content_filter', 'tool_calls'])('tool calls accumulated in the turn end with tool_use even when finish_reason is %s (OpenCode Go sends stop)', async finish => {
+    fetchMock.mockResolvedValue(sseResponse(
+      chunk({ tool_calls: [{ index: 0, id: 'call_a', function: { name: 'get_positions', arguments: '{}' } }] }) + chunk({}, finish) + 'data: [DONE]\n\n',
+    ))
+    expect(await run()).toEqual([
+      { type: 'tool_call', call: { id: 'call_a', name: 'get_positions', input: {} } },
+      { type: 'done', stopReason: 'tool_use' },
+    ])
+  })
+
+  it('finish_reason length stays max_tokens even with tool calls accumulated', async () => {
+    fetchMock.mockResolvedValue(sseResponse(chunk({ tool_calls: [{ index: 0, id: 'a', function: { name: 'n', arguments: '{}' } }] }) + chunk({}, 'length')))
+    const events = await run()
+    expect(events.at(-1)).toEqual({ type: 'done', stopReason: 'max_tokens' })
+  })
+
+  it('a text-only stop is still end', async () => {
+    fetchMock.mockResolvedValue(sseResponse(chunk({ content: 'Hola' }) + chunk({}, 'stop') + 'data: [DONE]\n\n'))
+    expect(await run()).toEqual([{ type: 'text', text: 'Hola' }, { type: 'done', stopReason: 'end' }])
   })
 
   it.each([['stop', 'end'], ['tool_calls', 'tool_use'], ['length', 'max_tokens'], ['content_filter', 'other']])('finish_reason %s is %s', async (raw, mapped) => {

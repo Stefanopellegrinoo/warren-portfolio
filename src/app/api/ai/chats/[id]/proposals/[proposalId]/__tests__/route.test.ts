@@ -21,15 +21,16 @@ vi.mock('@/lib/supabase-server', () => ({ createServiceClient: () => mockService
 const { PATCH } = await import('../route')
 
 const CHAT = '3b241101-e2bb-4255-8caf-4136c566a962'
+const ROW = '7d9a1c52-0b6e-4f3a-9c1d-2e8f5a4b6c70'
 const NOT_FOUND = { error: 'No encontramos esa propuesta.' }
 const ALERT = { ticker: 'GGAL', type: 'price', name: 'GGAL baja', operator: 'crosses_down', value: 6.5, color: null }
 const BAD_STATUS = { error: 'El estado debe ser "created", "cancelled" o "pending".' }
 const ALLOWED = [['pending', 'created'], ['pending', 'cancelled'], ['created', 'pending']] as const
 const DISALLOWED = [['pending', 'pending'], ['created', 'created'], ['created', 'cancelled'], ['cancelled', 'created'], ['cancelled', 'cancelled'], ['cancelled', 'pending']] as const
-const patch = (body: unknown, chatId = CHAT, proposalId = 'p1') =>
+const patch = (body: unknown, chatId = CHAT, proposalId = ROW) =>
   PATCH(new NextRequest('http://localhost/x', { method: 'PATCH', body: typeof body === 'string' ? body : JSON.stringify(body), headers: { 'content-type': 'application/json' } }), { params: { id: chatId, proposalId } })
 const proposalRow = (over: Row = {}, status = 'pending') => ({
-  id: 'm3', chat_id: CHAT, user_id: 'u1', role: 'tool', created_at: 't',
+  id: ROW, chat_id: CHAT, user_id: 'u1', role: 'tool', created_at: 't',
   content: { toolCallId: 'p1', name: 'propose_price_alert', result: { valid: true, alert: ALERT }, proposal: { status } }, ...over,
 })
 
@@ -71,10 +72,10 @@ describe('PATCH /api/ai/chats/[id]/proposals/[proposalId]', () => {
     tables.ai_messages = [proposalRow({}, from)]
     await patch({ status: to })
     expect(sessionOps[0]).toMatchObject({ table: 'ai_messages', op: 'select' })
-    expect(sessionOps[0].filters).toEqual(expect.arrayContaining([['chat_id', CHAT], ['user_id', 'u1'], ['role', 'tool'], ['content->>toolCallId', 'p1']]))
+    expect(sessionOps[0].filters).toEqual(expect.arrayContaining([['chat_id', CHAT], ['user_id', 'u1'], ['role', 'tool'], ['id', ROW]]))
     expect(serviceOps).toHaveLength(1)
     expect(serviceOps[0]).toMatchObject({ table: 'ai_messages', op: 'update' })
-    expect(serviceOps[0].filters).toEqual(expect.arrayContaining([['id', 'm3'], ['chat_id', CHAT], ['user_id', 'u1'], ['content->proposal->>status', from]]))
+    expect(serviceOps[0].filters).toEqual(expect.arrayContaining([['id', ROW], ['chat_id', CHAT], ['user_id', 'u1'], ['content->proposal->>status', from]]))
   })
 
   it.each(DISALLOWED)('%s → %s: 409 and nothing is written', async (from, to) => {
@@ -102,17 +103,39 @@ describe('PATCH /api/ai/chats/[id]/proposals/[proposalId]', () => {
   })
 
   it('404 for an unknown proposal, another user\'s, another chat\'s, and a tool row that is not a proposal', async () => {
+    const OTHER_ROW = '8e0b2d63-1c7f-4a4b-8d2e-3f9a6b5c7d81'
+    const QUOTES_ROW = '9f1c3e74-2d80-4b5c-9e3f-4a0b7c6d8e92'
     tables.ai_messages = [
-      proposalRow({ id: 'a', user_id: 'u2' }),
-      proposalRow({ id: 'b', chat_id: '4c352212-f3cc-4366-9dbf-5247d677b073' }),
-      { id: 'c', chat_id: CHAT, user_id: 'u1', role: 'tool', created_at: 't', content: { toolCallId: 'q1', name: 'get_quotes', result: [] } },
+      proposalRow({ id: ROW, user_id: 'u2' }),
+      proposalRow({ id: OTHER_ROW, chat_id: '4c352212-f3cc-4366-9dbf-5247d677b073' }),
+      { id: QUOTES_ROW, chat_id: CHAT, user_id: 'u1', role: 'tool', created_at: 't', content: { toolCallId: 'q1', name: 'get_quotes', result: [] } },
     ]
-    for (const proposalId of ['p1', 'q1', 'zzz']) {
+    for (const proposalId of [ROW, OTHER_ROW, QUOTES_ROW, 'a0b1c2d3-e4f5-4a6b-8c7d-9e0f1a2b3c4d']) {
       const res = await patch({ status: 'created' }, CHAT, proposalId)
       expect(res.status).toBe(404)
       expect(await res.json()).toEqual(NOT_FOUND)
     }
     expect(serviceOps).toEqual([])
+  })
+
+  it.each(['p1', 'call_0', 'zzz', '123', '../x'])('404 for the non-uuid proposal id %s without querying', async proposalId => {
+    const res = await patch({ status: 'created' }, CHAT, proposalId)
+    expect(res.status).toBe(404)
+    expect(await res.json()).toEqual(NOT_FOUND)
+    expect(sessionOps).toEqual([])
+    expect(mockServiceDb).not.toHaveBeenCalled()
+  })
+
+  it('two tool rows of one chat that share a provider tool-call id resolve independently', async () => {
+    const SECOND = 'b1c2d3e4-f5a6-4b7c-9d8e-0f1a2b3c4d5e'
+    tables.ai_messages = [proposalRow(), proposalRow({ id: SECOND })] // both have content.toolCallId 'p1'
+    expect((await patch({ status: 'created' }, CHAT, ROW)).status).toBe(204)
+    expect((tables.ai_messages[0].content as Row).proposal).toEqual({ status: 'created' })
+    expect((tables.ai_messages[1].content as Row).proposal).toEqual({ status: 'pending' })
+    expect((await patch({ status: 'cancelled' }, CHAT, SECOND)).status).toBe(204)
+    expect((tables.ai_messages[0].content as Row).proposal).toEqual({ status: 'created' })
+    expect((tables.ai_messages[1].content as Row).proposal).toEqual({ status: 'cancelled' })
+    expect((await patch({ status: 'created' }, CHAT, SECOND)).status).toBe(409)
   })
 
   it('404 for a non-uuid chat id without querying', async () => {

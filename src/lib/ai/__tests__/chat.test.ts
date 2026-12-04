@@ -66,6 +66,7 @@ vi.mock('@/lib/supabase-server', () => ({ createServiceClient: () => mockService
 const { streamAssistant, loadSettings, buildSystemPrompt, rebuildHistory } = await import('../chat')
 type ChatEvent = { type: string; [k: string]: unknown }
 
+const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
 const KEY = 'sk-live-SECRET-key-123'
 const USER = 'u1'
 const SETTINGS = { provider: 'opencode-go', model: 'kimi-k3', apiKey: KEY }
@@ -273,7 +274,7 @@ describe('the tool loop', () => {
     expect(new Set(stamps).size).toBe(stamps.length)
   })
 
-  it('a valid propose_price_alert emits alert_proposal with the tool call id and stores proposal pending', async () => {
+  it('a valid propose_price_alert emits alert_proposal with the id of its stored tool row and stores proposal pending', async () => {
     const alert = { ticker: 'GGAL', type: 'price', name: 'GGAL -5%', operator: 'crosses_down', value: 6.5, color: null }
     mockExecuteTool.mockResolvedValue({ valid: true, alert })
     script([call('p1', 'propose_price_alert', { ticker: 'GGAL' }), done('tool_use')], [text('Confirmá la alerta en la tarjeta.'), done()])
@@ -281,11 +282,59 @@ describe('the tool loop', () => {
     expect(events).toEqual([
       expect.objectContaining({ type: 'chat' }),
       { type: 'tool', name: 'propose_price_alert' },
-      { type: 'alert_proposal', proposalId: 'p1', alert },
+      { type: 'alert_proposal', proposalId: expect.stringMatching(UUID), alert },
       { type: 'text', text: 'Confirmá la alerta en la tarjeta.' },
       { type: 'done' },
     ])
+    const toolRow = rowsOf('ai_messages').find(r => r.role === 'tool')!
+    expect(events[2]).toMatchObject({ proposalId: toolRow.id })
     expect(messages()[2]).toEqual({ role: 'tool', content: { toolCallId: 'p1', name: 'propose_price_alert', result: { valid: true, alert }, proposal: { status: 'pending' } } })
+  })
+
+  it('two proposals that reuse one provider tool-call id get two different proposal ids, each the id of its own row', async () => {
+    const alert = { ticker: 'GGAL', type: 'price', name: 'GGAL', operator: 'crosses_down', value: 6.5, color: null }
+    mockExecuteTool.mockResolvedValue({ valid: true, alert })
+    script([call('call_0', 'propose_price_alert'), done('tool_use')], [call('call_0', 'propose_price_alert'), done('tool_use')], [text('Listo'), done()])
+    const events = await run()
+    const ids = events.filter(e => e.type === 'alert_proposal').map(e => e.proposalId)
+    expect(ids).toHaveLength(2)
+    expect(new Set(ids).size).toBe(2)
+    expect(rowsOf('ai_messages').filter(r => r.role === 'tool').map(r => r.id)).toEqual(ids)
+    // The model history still pairs calls and results by the provider's tool-call id.
+    expect((modelCalls[2].messages as ChatMessage[]).filter(m => m.role === 'tool').map(m => (m as { toolCallId: string }).toolCallId)).toEqual(['call_0', 'call_0'])
+  })
+
+  it('gives every row of each insert its own id, so PostgREST never fills a missing id with NULL in a bulk insert', async () => {
+    mockExecuteTool.mockResolvedValue({ ok: true })
+    script([call('c1', 'get_portfolio'), done('tool_use')], [text('Listo'), done()])
+    await run()
+    const payloads = ops.filter(o => o.table === 'ai_messages' && o.op === 'insert').map(o => [o.payload].flat() as Row[])
+    expect(payloads.some(rows => rows.length > 1)).toBe(true)
+    for (const rows of payloads) for (const r of rows) expect(r.id).toEqual(expect.stringMatching(UUID))
+  })
+
+  it('emits alert_proposal only after the step\'s rows are stored, and each proposal id is a stored row by then', async () => {
+    const alert = { ticker: 'GGAL', type: 'price', name: 'GGAL', operator: 'crosses_down', value: 6.5, color: null }
+    mockExecuteTool.mockResolvedValue({ valid: true, alert })
+    script([call('p1', 'propose_price_alert'), call('p2', 'propose_price_alert'), done('tool_use')], [text('Listo'), done()])
+    const seen: { type: string; stored: boolean }[] = []
+    for await (const e of streamAssistant({ supabase: makeDb() as never, userId: USER, chat: null, message: 'x', settings: SETTINGS, signal: new AbortController().signal } as never)) {
+      const ev = e as ChatEvent
+      seen.push({ type: ev.type, stored: ev.type === 'alert_proposal' && rowsOf('ai_messages').some(r => r.id === ev.proposalId && (r.content as Row).proposal !== undefined) })
+    }
+    expect(seen.map(s => s.type)).toEqual(['chat', 'tool', 'tool', 'alert_proposal', 'alert_proposal', 'text', 'done'])
+    expect(seen.filter(s => s.type === 'alert_proposal').every(s => s.stored)).toBe(true)
+  })
+
+  it('when storing the step fails, no alert_proposal is emitted and the stream ends with the generic error', async () => {
+    vi.spyOn(console, 'error').mockImplementation(() => {})
+    mockExecuteTool.mockResolvedValue({ valid: true, alert: { ticker: 'GGAL' } })
+    failOn = { table: 'ai_messages', op: 'insert', nth: 2 } // the user message goes through, the step's rows fail
+    script([call('p1', 'propose_price_alert'), done('tool_use')], [text('Listo'), done()])
+    const events = await run()
+    expect(events.map(e => e.type)).toEqual(['chat', 'tool', 'error'])
+    expect(events.at(-1)).toEqual({ type: 'error', message: 'No se pudo completar la operación' })
+    expect(rowsOf('ai_messages').map(r => r.role)).toEqual(['user'])
   })
 
   it('an invalid proposal emits no alert_proposal, stores no proposal and tells the model the error', async () => {

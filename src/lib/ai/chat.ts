@@ -144,10 +144,11 @@ export async function* streamAssistant(o: StreamAssistantOptions): AsyncGenerato
   // created_at is explicit and strictly increasing: rows inserted together would share now() and lose their order.
   let last = 0
   const stamp = () => new Date((last = Math.max(Date.now(), last + 1))).toISOString()
-  const insert = async (rows: { role: 'user' | 'assistant' | 'tool'; content: unknown }[]) => {
+  const insert = async (rows: { id?: string; role: 'user' | 'assistant' | 'tool'; content: unknown }[]) => {
     const { error } = await supabase
       .from('ai_messages')
-      .insert(rows.map(r => ({ chat_id: chatId, user_id: userId, role: r.role, content: r.content, created_at: stamp() })))
+      // Every row carries its id: in a bulk insert PostgREST fills a key missing from one row with NULL, not the default.
+      .insert(rows.map(r => ({ id: r.id ?? randomUUID(), chat_id: chatId, user_id: userId, role: r.role, content: r.content, created_at: stamp() })))
     if (error) throw error
   }
   const touch = async () => {
@@ -197,7 +198,9 @@ export async function* streamAssistant(o: StreamAssistantOptions): AsyncGenerato
       }
 
       messages.push({ role: 'assistant', content: text, toolCalls: calls })
-      const rows: { role: 'assistant' | 'tool'; content: unknown }[] = [{ role: 'assistant', content: { text, toolCalls: calls } }]
+      const rows: { id?: string; role: 'assistant' | 'tool'; content: unknown }[] = [{ role: 'assistant', content: { text, toolCalls: calls } }]
+      const proposals: ChatEvent[] = [] // emitted once the rows are stored: a click must find its row
+
       for (const c of calls) {
         const skip = executed >= MAX_TOOL_CALLS
         if (!skip) {
@@ -207,11 +210,14 @@ export async function* streamAssistant(o: StreamAssistantOptions): AsyncGenerato
         const result = skip ? TOOL_LIMIT : await executeTool(c.name, c.input, { supabase, userId })
         const r = obj(result)
         const proposal = c.name === 'propose_price_alert' && r.valid === true
-        if (proposal) yield { type: 'alert_proposal', proposalId: c.id, alert: r.alert }
+        // The proposal id is the row id, not the provider's tool-call id: some providers repeat those across turns.
+        const id = randomUUID()
+        if (proposal) proposals.push({ type: 'alert_proposal', proposalId: id, alert: r.alert })
         messages.push({ role: 'tool', toolCallId: c.id, name: c.name, content: JSON.stringify(result) })
-        rows.push({ role: 'tool', content: { toolCallId: c.id, name: c.name, result, ...(proposal ? { proposal: { status: 'pending' } } : {}) } })
+        rows.push({ id, role: 'tool', content: { toolCallId: c.id, name: c.name, result, ...(proposal ? { proposal: { status: 'pending' } } : {}) } })
       }
       await insert(rows)
+      yield* proposals
       await touch()
     }
     yield { type: 'error', message: STEP_LIMIT }

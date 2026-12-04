@@ -34,15 +34,15 @@ export async function PATCH(req: NextRequest, { params }: { params: { id: string
   }
   const parsed = bodySchema.safeParse(raw)
   if (!parsed.success) return jsonError(STATUS_ERROR, 400)
-  if (!isUuid(params.id)) return jsonError(NOT_FOUND, 404)
+  if (!isUuid(params.id) || !isUuid(params.proposalId)) return jsonError(NOT_FOUND, 404) // no query: Postgres would raise 22P02
 
   const { data: row, error } = await auth.supabase
     .from('ai_messages')
     .select('id, content')
+    .eq('id', params.proposalId) // the proposal id is the tool row's id (unique), not the provider's tool-call id
     .eq('chat_id', params.id)
     .eq('user_id', userId)
     .eq('role', 'tool')
-    .eq('content->>toolCallId', params.proposalId)
     .maybeSingle()
   if (error) return serverError(TAG, error)
   const content = row && typeof row.content === 'object' && row.content ? (row.content as Record<string, unknown>) : null

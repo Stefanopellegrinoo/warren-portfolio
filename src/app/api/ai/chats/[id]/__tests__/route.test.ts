@@ -98,8 +98,22 @@ describe('GET /api/ai/chats/[id]', () => {
     const { messages } = await (await GET(new Request('http://localhost'), params(ID))).json()
     expect(messages).toEqual([
       { id: 'm1', role: 'user', text: 'Avisame si GGAL cae' },
-      { id: 'm2', role: 'assistant', text: 'Armo la alerta.', proposals: [{ proposalId: 'p1', alert: ALERT, status: 'created' }] },
+      { id: 'm2', role: 'assistant', text: 'Armo la alerta.', proposals: [{ proposalId: 'm3', alert: ALERT, status: 'created' }] },
       { id: 'm5', role: 'assistant', text: 'Confirmala en la tarjeta.' },
+    ])
+  })
+
+  it('gives each proposal the id of its own tool row when a provider repeats its tool-call id across turns', async () => {
+    tables.ai_messages.push(
+      msg(1, 'assistant', { text: 'Una', toolCalls: [{ id: 'call_0', name: 'propose_price_alert', input: {} }] }),
+      msg(2, 'tool', { toolCallId: 'call_0', name: 'propose_price_alert', result: { valid: true, alert: ALERT }, proposal: { status: 'created' } }),
+      msg(3, 'assistant', { text: 'Otra', toolCalls: [{ id: 'call_0', name: 'propose_price_alert', input: {} }] }),
+      msg(4, 'tool', { toolCallId: 'call_0', name: 'propose_price_alert', result: { valid: true, alert: ALERT }, proposal: { status: 'pending' } }),
+    )
+    const { messages } = await (await GET(new Request('http://localhost'), params(ID))).json()
+    expect(messages).toEqual([
+      { id: 'm1', role: 'assistant', text: 'Una', proposals: [{ proposalId: 'm2', alert: ALERT, status: 'created' }] },
+      { id: 'm3', role: 'assistant', text: 'Otra', proposals: [{ proposalId: 'm4', alert: ALERT, status: 'pending' }] },
     ])
   })
 
@@ -109,7 +123,7 @@ describe('GET /api/ai/chats/[id]', () => {
       msg(2, 'tool', { toolCallId: 'p1', name: 'propose_price_alert', result: { valid: true, alert: ALERT }, proposal: { status: 'pending' } }),
     )
     const { messages } = await (await GET(new Request('http://localhost'), params(ID))).json()
-    expect(messages).toEqual([{ id: 'm1', role: 'assistant', text: '', proposals: [{ proposalId: 'p1', alert: ALERT, status: 'pending' }] }])
+    expect(messages).toEqual([{ id: 'm1', role: 'assistant', text: '', proposals: [{ proposalId: 'm2', alert: ALERT, status: 'pending' }] }])
   })
 
   it('drops an assistant message that only called read tools (no text, no proposal): the UI would show an empty bubble', async () => {
