@@ -19,6 +19,10 @@ const MAX_ROWS = 100
 const DEFAULT_ROWS = 50
 
 const UNKNOWN_TOOL = { error: 'Herramienta desconocida.' }
+// Explicit columns, never `*` (odd/tasks/ai-guardrails.md S5): ids and server bookkeeping stay out of the model's reach.
+// afterSplits needs ticker, date, quantity, price, asset_type and operation.
+const TRANSACTION_COLUMNS = 'date, ticker, operation, quantity, price, commission, total, notes, asset_type, moneda, trade_currency, trade_quantity, trade_price, trade_commission, cedear_ratio, fx_mep, fx_ccl, needs_review, review_note'
+const ALERT_COLUMNS = 'ticker, type, operator, value, name, status, source, target, timeframe, periods, created_at, triggered_at'
 const READ_FAILED = { error: 'No pude leer ese dato.' }
 
 const ticker = z.string().trim().min(1).max(40)
@@ -157,7 +161,7 @@ async function getQuotes(tickers: string[]) {
 async function getTransactions({ supabase, userId }: ToolContext, i: z.infer<typeof transactionsInput>) {
   let query = supabase
     .from('transactions')
-    .select('*', { count: 'exact' })
+    .select(TRANSACTION_COLUMNS, { count: 'exact' })
     .eq('user_id', userId)
     .order('date', { ascending: false })
     .order('created_at', { ascending: false })
@@ -187,7 +191,7 @@ async function getClosedTrades({ supabase, userId }: ToolContext, i: z.infer<typ
 }
 
 async function getPriceAlerts({ supabase, userId }: ToolContext, i: z.infer<typeof alertsInput>) {
-  let query = supabase.from('price_alerts').select('*').eq('user_id', userId)
+  let query = supabase.from('price_alerts').select(ALERT_COLUMNS).eq('user_id', userId)
   if (i.ticker) query = query.eq('ticker', i.ticker)
   const { data, error } = await query.order('created_at', { ascending: false })
   if (error) throw error

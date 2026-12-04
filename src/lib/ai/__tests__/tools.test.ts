@@ -32,6 +32,9 @@ function fakeSupabase(result: { data: unknown; error?: unknown; count?: number |
   })
   return { supabase: { from: (t: string) => { calls.push(['from', t]); return b } } as any, calls }
 }
+// Explicit column lists (odd/tasks/ai-guardrails.md S5): never `*`, and no id, user_id or avg_cost_after.
+const TX_COLUMNS = 'date, ticker, operation, quantity, price, commission, total, notes, asset_type, moneda, trade_currency, trade_quantity, trade_price, trade_commission, cedear_ratio, fx_mep, fx_ccl, needs_review, review_note'
+const ALERT_COLUMNS = 'ticker, type, operator, value, name, status, source, target, timeframe, periods, created_at, triggered_at'
 const ctxWith = (supabase: any) => ({ supabase, userId: 'u1' })
 const idle = () => ctxWith(fakeSupabase({ data: [] }).supabase)
 
@@ -113,7 +116,8 @@ describe('executeTool', () => {
     expect(calls).toContainEqual(['eq', 'user_id', 'u1'])
     expect(calls).toContainEqual(['eq', 'ticker', 'AAPL'])
     expect(calls).toContainEqual(['range', 4, 5])
-    expect(calls).toContainEqual(['select', '*', { count: 'exact' }])
+    expect(calls).toContainEqual(['select', TX_COLUMNS, { count: 'exact' }])
+    expect(JSON.stringify(calls)).not.toContain('"*"')
     expect(out.total).toBe(7)
     expect(out.data).toHaveLength(2)
     expect(out.data[0].id).toBe('t1')
@@ -161,7 +165,7 @@ describe('executeTool', () => {
     const { supabase, calls } = fakeSupabase({ data: [{ id: 'a1' }] })
 
     expect(await executeTool('get_price_alerts', { ticker: 'BCBA:GGAL' }, ctxWith(supabase))).toEqual({ alerts: [{ id: 'a1' }] })
-    expect(calls).toEqual([['from', 'price_alerts'], ['select', '*'], ['eq', 'user_id', 'u1'], ['eq', 'ticker', 'BCBA:GGAL'], ['order', 'created_at', { ascending: false }]])
+    expect(calls).toEqual([['from', 'price_alerts'], ['select', ALERT_COLUMNS], ['eq', 'user_id', 'u1'], ['eq', 'ticker', 'BCBA:GGAL'], ['order', 'created_at', { ascending: false }]])
     expect(h.createServiceClient).not.toHaveBeenCalled()
   })
 

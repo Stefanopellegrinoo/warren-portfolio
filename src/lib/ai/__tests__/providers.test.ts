@@ -119,11 +119,27 @@ describe('anthropic stream', () => {
     ])
   })
 
-  it('passes the abort signal to fetch', async () => {
-    fetchMock.mockResolvedValue(sseResponse(ev('message_delta', { delta: { stop_reason: 'end_turn' } })))
+  it('gives fetch a signal that follows the caller\'s abort signal', async () => {
+    // Like a real fetch body: it errors when the request's signal aborts.
+    fetchMock.mockImplementation(async (_u: string, init: RequestInit) => new Response(new ReadableStream<Uint8Array>({
+      start(c) { init.signal?.addEventListener('abort', () => c.error(new Error('aborted')), { once: true }) },
+    })))
     const ctl = new AbortController()
-    await run(base.messages, { signal: ctl.signal })
-    expect(requestOf().init.signal).toBe(ctl.signal)
+    const pending = run(base.messages, { signal: ctl.signal })
+    await new Promise(r => setTimeout(r, 5))
+    const sent = requestOf().init.signal as AbortSignal
+    expect(sent.aborted).toBe(false)
+    ctl.abort()
+    expect(sent.aborted).toBe(true)
+    expect(await pending).toEqual([{ type: 'error', message: 'No se pudo conectar con el proveedor.' }])
+  })
+
+  it('passes an already-aborted caller signal on as aborted', async () => {
+    fetchMock.mockImplementation((_u: string, init: RequestInit) => init.signal?.aborted ? Promise.reject(new DOMException('aborted', 'AbortError')) : Promise.resolve(new Response('')))
+    const ctl = new AbortController()
+    ctl.abort()
+    expect(await run(base.messages, { signal: ctl.signal })).toEqual([{ type: 'error', message: 'No se pudo conectar con el proveedor.' }])
+    expect(requestOf().init.signal?.aborted).toBe(true)
   })
 
   it('streams text deltas then done(end)', async () => {
@@ -201,7 +217,7 @@ describe('openai-compatible stream (opencode-go)', () => {
     expect(init.method).toBe('POST')
     expect(headers).toEqual({ Authorization: `Bearer ${KEY}`, 'content-type': 'application/json', 'User-Agent': 'warren/1.0', 'x-opencode-session': 'chat-9' })
     expect(body).toEqual({
-      model: 'm-1', stream: true,
+      model: 'm-1', stream: true, max_tokens: 4096,
       tools: [{ type: 'function', function: { name: 'get_positions', description: 'Lista posiciones', parameters: TOOLS[0].inputSchema } }],
       messages: [
         { role: 'system', content: 'Sos Warren.' },
@@ -217,7 +233,11 @@ describe('openai-compatible stream (opencode-go)', () => {
     })
   })
 
-  it('sends max_tokens only when asked, no tools key without tools, and null content for a tool-only assistant turn', async () => {
+  it('sends max_tokens 4096 by default, the asked value when given, no tools key without tools, and null content for a tool-only assistant turn', async () => {
+    fetchMock.mockResolvedValue(sseResponse(chunk({}, 'stop') + 'data: [DONE]\n\n'))
+    await run([{ role: 'user', content: 'hola' }], { tools: [] })
+    expect(requestOf().body.max_tokens).toBe(4096)
+    fetchMock.mockClear()
     fetchMock.mockResolvedValue(sseResponse(chunk({}, 'stop') + 'data: [DONE]\n\n'))
     await run([{ role: 'assistant', content: '', toolCalls: [{ id: 'c1', name: 't', input: {} }] }], { tools: [], maxTokens: 300 })
     const { body } = requestOf()
@@ -332,6 +352,78 @@ describe.each([['anthropic'], ['opencode-go']])('HTTP and network errors (%s)', 
     await run()
     for (const s of spies) expect(JSON.stringify(s.mock.calls)).not.toContain(KEY)
     vi.restoreAllMocks()
+  })
+})
+
+describe('idle timeout', () => {
+  const TIMEOUT = { type: 'error', message: 'El proveedor tardó demasiado en responder. Probá de nuevo.' }
+  const openai = (extra: object = {}) => collect(streamChat({ ...base, providerId: 'opencode-go', ...extra }))
+  const chunk = (delta: object, finish: string | null = null) => `data: ${JSON.stringify({ choices: [{ index: 0, delta, finish_reason: finish }] })}\n\n`
+  const sleep = (ms: number) => new Promise(r => setTimeout(r, ms))
+  /** Like a real fetch body: errors when the request's signal aborts. */
+  const bodyOn = (init: RequestInit, start: (c: ReadableStreamDefaultController<Uint8Array>) => void | Promise<void>) =>
+    new ReadableStream<Uint8Array>({
+      start(c) {
+        init.signal?.addEventListener('abort', () => c.error(new Error('aborted')), { once: true })
+        return start(c)
+      },
+    })
+  const enc = (s: string) => new TextEncoder().encode(s)
+
+  it('a fetch that never answers ends with the timeout message and aborts the request', async () => {
+    let signal: AbortSignal | undefined
+    fetchMock.mockImplementation((_u: string, init: RequestInit) => new Promise((_res, rej) => {
+      signal = init.signal as AbortSignal
+      signal.addEventListener('abort', () => rej(new DOMException('aborted', 'AbortError')))
+    }))
+    expect(await openai({ timeoutMs: 30 })).toEqual([TIMEOUT])
+    expect(signal?.aborted).toBe(true)
+  })
+
+  it('a body that sends one chunk and stalls: the text arrives, then the timeout message and nothing else', async () => {
+    fetchMock.mockImplementation(async (_u: string, init: RequestInit) => new Response(bodyOn(init, c => { c.enqueue(enc(chunk({ content: 'Hola' }))) })))
+    expect(await openai({ timeoutMs: 30 })).toEqual([{ type: 'text', text: 'Hola' }, TIMEOUT])
+  })
+
+  it('the anthropic family times out the same way', async () => {
+    fetchMock.mockImplementation(async (_u: string, init: RequestInit) => new Response(bodyOn(init, () => {})))
+    expect(await collect(streamChat({ ...base, providerId: 'anthropic', timeoutMs: 30 }))).toEqual([TIMEOUT])
+  })
+
+  it('a steady stream longer than timeoutMs does not time out: each chunk re-arms the timer', async () => {
+    fetchMock.mockImplementation(async (_u: string, init: RequestInit) => new Response(bodyOn(init, async c => {
+      for (const w of ['a', 'b', 'c', 'd', 'e']) {
+        c.enqueue(enc(chunk({ content: w })))
+        await sleep(25)
+      }
+      c.enqueue(enc(chunk({}, 'stop') + 'data: [DONE]\n\n'))
+      c.close()
+    })))
+    const events = await openai({ timeoutMs: 60 }) // 5 × 25 ms = 125 ms in total
+    expect(events.map(e => e.type)).toEqual(['text', 'text', 'text', 'text', 'text', 'done'])
+  })
+
+  it('does not time out an answer that finishes in time, and leaves no pending timer', async () => {
+    vi.useFakeTimers()
+    try {
+      fetchMock.mockResolvedValue(sseResponse(chunk({ content: 'x' }) + chunk({}, 'stop') + 'data: [DONE]\n\n'))
+      const events = await openai()
+      expect(events.at(-1)).toEqual({ type: 'done', stopReason: 'end' })
+      expect(vi.getTimerCount()).toBe(0)
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
+  it('the caller\'s own abort is still a plain network error, not the timeout, and its listener is gone', async () => {
+    const ctrl = new AbortController()
+    fetchMock.mockImplementation((_u: string, init: RequestInit) => new Promise((_res, rej) => {
+      init.signal?.addEventListener('abort', () => rej(new DOMException('aborted', 'AbortError')))
+    }))
+    const pending = openai({ signal: ctrl.signal, timeoutMs: 5000 })
+    await sleep(5)
+    ctrl.abort()
+    expect(await pending).toEqual([{ type: 'error', message: 'No se pudo conectar con el proveedor.' }])
   })
 })
 
