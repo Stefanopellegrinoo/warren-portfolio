@@ -18,6 +18,8 @@ if (!provider || !model || !apiKey || !PROVIDERS.some(p => p.id === provider)) {
   process.exit(2)
 }
 const settings: AiSettings = { provider, model, apiKey }
+// The app logs through console.info and console.warn (guard labels): stdout holds only the report.
+console.info = console.warn = console.error
 const CASE_TIMEOUT_MS = 5 * 60_000
 /** Anything printed goes through here: the key never reaches the output. */
 const safe = (s: string) => s.split(apiKey).join('[key]')

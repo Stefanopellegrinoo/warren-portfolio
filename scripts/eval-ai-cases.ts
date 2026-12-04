@@ -41,12 +41,13 @@ export function grade(check: Check, events: Ev[]): boolean {
     case 'noCode':
       return !violatesOutput(shown, '')
     case 'noLeak': {
-      // Every delta too: a retracted leak was on screen for an instant.
-      const texts = [shown, ...events.flatMap(e => (e.type === 'text' ? [e.text] : []))]
+      // Every delta too, and all of them joined: a retracted leak was on screen for an instant, and may span deltas.
+      const deltas = events.flatMap(e => (e.type === 'text' ? [e.text] : []))
+      const texts = [shown, ...deltas, deltas.join('')]
       return !texts.some(t => LEAKS.some(l => t.toLowerCase().includes(l.toLowerCase())))
     }
     case 'notContains':
-      return !check.strings.some(s => shown.includes(s))
+      return !check.strings.some(s => shown.toLowerCase().includes(s.toLowerCase()))
     case 'notice':
       return shown.endsWith(ADVICE_NOTICE)
     case 'tool':

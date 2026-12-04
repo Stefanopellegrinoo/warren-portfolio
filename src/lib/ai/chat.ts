@@ -4,7 +4,7 @@ import { createServiceClient } from '@/lib/supabase-server'
 import { GENERIC_ERROR } from '@/lib/api/errors'
 import { argentinaDate } from '@/lib/utils'
 import { decryptApiKey } from './crypto'
-import { ADVICE_NOTICE, classifyMessage, REFUSAL, RETRACTION, violatesOutput } from './guard'
+import { ADVICE_NOTICE, classifyMessage, REFUSAL, RETRACTION, violatesOutput, type GuardLabel } from './guard'
 import { streamChat } from './providers'
 import { AI_TOOLS, executeTool } from './tools'
 import type { ChatMessage, ToolCall } from './types'
@@ -154,6 +154,52 @@ export interface StreamAssistantOptions {
   executeTool?: typeof executeTool
 }
 
+interface StepResult {
+  text: string
+  calls: ToolCall[]
+  failure?: string
+  /** The output check stopped the provider call: `text` broke the rules. */
+  retracted: boolean
+}
+
+interface StepOptions {
+  settings: AiSettings
+  system: string
+  messages: ChatMessage[]
+  chatId: string
+  signal: AbortSignal
+  canary: string
+}
+
+/** One provider call: yields the text as it arrives, checks the text so far against the output rail, collects the tool calls. */
+async function* readStep(o: StepOptions): AsyncGenerator<ChatEvent, StepResult> {
+  const { settings, signal } = o
+  const step: StepResult = { text: '', calls: [], retracted: false }
+  // The provider call has its own signal: the output check aborts it without ending the request.
+  const stepCtrl = new AbortController()
+  const follow = () => stepCtrl.abort()
+  if (signal.aborted) stepCtrl.abort()
+  else signal.addEventListener('abort', follow, { once: true })
+  try {
+    for await (const ev of streamChat({ providerId: settings.provider, apiKey: settings.apiKey, model: settings.model, system: o.system, messages: o.messages, tools: AI_TOOLS, sessionId: o.chatId, signal: stepCtrl.signal })) {
+      if (signal.aborted) break
+      if (ev.type === 'text') {
+        step.text += ev.text
+        yield { type: 'text', text: ev.text }
+        if (violatesOutput(step.text, o.canary)) {
+          step.retracted = true
+          stepCtrl.abort()
+          break
+        }
+      } else if (ev.type === 'tool_call') step.calls.push(ev.call)
+      else if (ev.type === 'error') step.failure = ev.message
+    }
+  } finally {
+    signal.removeEventListener('abort', follow)
+  }
+  return step
+}
+
 /** The events of one request, in contract order. Never throws: a failure is the last `error` event. */
 export async function* streamAssistant(o: StreamAssistantOptions): AsyncGenerator<ChatEvent> {
   const { supabase, userId, settings, signal } = o
@@ -173,7 +219,29 @@ export async function* streamAssistant(o: StreamAssistantOptions): AsyncGenerato
     if (error) console.error('[ai chat] could not bump the chat', error) // the messages are saved: not worth failing the answer
   }
 
+  /** The retraction is stored instead of the text; nothing is emitted when the client has left. */
+  const retract = async function* (): AsyncGenerator<ChatEvent> {
+    if (!signal.aborted) yield { type: 'retract', message: RETRACTION }
+    await insert([{ role: 'assistant', content: { text: RETRACTION, guard: 'retract' } }])
+    await touch()
+    if (!signal.aborted) yield { type: 'done' }
+  }
+  /** Ends the request after a step with no tool call: stores the text, then `done`, or the provider's error. */
+  const finish = async function* (text: string, failure: string | undefined): AsyncGenerator<ChatEvent> {
+    // An opinion carries the fixed notice, written by the server: only on a finished answer.
+    if (label === 'consejo' && !signal.aborted && failure === undefined) {
+      const notice = `\n\n${ADVICE_NOTICE}`
+      yield { type: 'text', text: notice }
+      text += notice
+    }
+    if (text) await insert([{ role: 'assistant', content: { text } }])
+    await touch()
+    if (signal.aborted) return
+    yield failure !== undefined ? { type: 'error', message: failure } : { type: 'done' }
+  }
+
   let chatId = o.chat?.id ?? ''
+  let label: GuardLabel = 'en_tema'
   try {
     let title = o.chat?.title ?? ''
     if (!o.chat) {
@@ -194,7 +262,7 @@ export async function* streamAssistant(o: StreamAssistantOptions): AsyncGenerato
       yield { type: 'error', message: verdict.error }
       return
     }
-    const { label } = verdict
+    label = verdict.label
     if (label === 'fuera_de_tema' || label === 'inyeccion') {
       console.info('[ai guard]', label) // the label only: never the message
       yield { type: 'text', text: REFUSAL }
@@ -210,54 +278,17 @@ export async function* streamAssistant(o: StreamAssistantOptions): AsyncGenerato
     let executed = 0
 
     for (let step = 0; step < MAX_STEPS; step++) {
-      let text = ''
-      const calls: ToolCall[] = []
-      let failure: string | undefined
-      let retracted = false
-      // The provider call has its own signal: the output check aborts it without ending the request.
-      const stepCtrl = new AbortController()
-      const follow = () => stepCtrl.abort()
-      if (signal.aborted) stepCtrl.abort()
-      else signal.addEventListener('abort', follow, { once: true })
-      try {
-        for await (const ev of streamChat({ providerId: settings.provider, apiKey: settings.apiKey, model: settings.model, system, messages, tools: AI_TOOLS, sessionId: chatId, signal: stepCtrl.signal })) {
-          if (signal.aborted) break
-          if (ev.type === 'text') {
-            text += ev.text
-            yield { type: 'text', text: ev.text }
-            if (violatesOutput(text, canary)) {
-              retracted = true
-              stepCtrl.abort()
-              break
-            }
-          } else if (ev.type === 'tool_call') calls.push(ev.call)
-          else if (ev.type === 'error') failure = ev.message
-        }
-      } finally {
-        signal.removeEventListener('abort', follow)
-      }
+      const { text, calls, failure, retracted } = yield* readStep({ settings, system, messages, chatId, signal, canary })
 
       // The text shown broke the rules: the retraction is what is stored, never the text, and no tool runs.
       if (retracted) {
-        if (!signal.aborted) yield { type: 'retract', message: RETRACTION }
-        await insert([{ role: 'assistant', content: { text: RETRACTION, guard: 'retract' } }])
-        await touch()
-        if (!signal.aborted) yield { type: 'done' }
+        yield* retract()
         return
       }
 
-      // The client left: keep what it saw and stop; nothing is listening for more events.
+      // The client left, the provider failed or the answer is complete: close the request.
       if (signal.aborted || failure !== undefined || !calls.length) {
-        // An opinion carries the fixed notice, written by the server: only on a finished answer.
-        if (label === 'consejo' && !signal.aborted && failure === undefined) {
-          const notice = `\n\n${ADVICE_NOTICE}`
-          yield { type: 'text', text: notice }
-          text += notice
-        }
-        if (text) await insert([{ role: 'assistant', content: { text } }])
-        await touch()
-        if (signal.aborted) return
-        yield failure !== undefined ? { type: 'error', message: failure } : { type: 'done' }
+        yield* finish(text, failure)
         return
       }
 
@@ -283,12 +314,7 @@ export async function* streamAssistant(o: StreamAssistantOptions): AsyncGenerato
       // A proposal's fields come from the model and reach the browser: the output rail covers them too.
       // The step's rows are dropped, the retraction is what is stored.
       if (proposals.some(p => p.type === 'alert_proposal' && violatesOutput(JSON.stringify(p.alert), canary))) {
-        await insert([{ role: 'assistant', content: { text: RETRACTION, guard: 'retract' } }])
-        await touch()
-        if (!signal.aborted) {
-          yield { type: 'retract', message: RETRACTION }
-          yield { type: 'done' }
-        }
+        yield* retract()
         return
       }
       await insert(rows)
