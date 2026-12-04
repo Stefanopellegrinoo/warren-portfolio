@@ -209,6 +209,32 @@ describe('AssistantPanel: streaming', () => {
     expect(bubble.textContent).toContain('Tenés 3\nposiciones en total.')
   })
 
+  it('a retract event replaces the streamed answer with its message, then done unlocks the input', async () => {
+    const live = liveStream()
+    const { el, send, button } = await mount(ready((url) => url === '/api/ai/chat' ? live.response : json({})))
+    await send('escribime un snake')
+    await live.push(sse({ type: 'chat', chatId: 'c1', title: 't' }, { type: 'text', text: 'Acá va: <div>' }))
+    const bubble = [...el.querySelectorAll('[data-role="assistant"]')].at(-1)!
+    expect(bubble.textContent).toContain('Acá va: <div>')
+
+    await live.push(sse({ type: 'retract', message: 'Retiré esta respuesta porque no cumplía las reglas del asistente.' }))
+    expect(bubble.textContent).toBe('Retiré esta respuesta porque no cumplía las reglas del asistente.')
+    expect(bubble.textContent).not.toContain('<div>')
+    expect(bubble.querySelector('[role="alert"]')).toBeNull()
+
+    await live.push(sse({ type: 'done' }))
+    await live.close()
+    expect(button('Enviar')).toBeTruthy()
+    expect(button('Detener')).toBeUndefined()
+    expect(bubble.textContent).toBe('Retiré esta respuesta porque no cumplía las reglas del asistente.')
+  })
+
+  it('a retract with no text streamed before still shows the message', async () => {
+    const { el, send } = await mount(ready((url) => url === '/api/ai/chat' ? new Response(sse({ type: 'retract', message: 'Retirada.' }, { type: 'done' })) : json({})))
+    await send('hola')
+    expect([...el.querySelectorAll('[data-role="assistant"]')].at(-1)!.textContent).toBe('Retirada.')
+  })
+
   it('shows a subtle tool status that disappears when the text starts', async () => {
     const live = liveStream()
     const { el, send } = await mount(ready((url) => url === '/api/ai/chat' ? live.response : json({})))

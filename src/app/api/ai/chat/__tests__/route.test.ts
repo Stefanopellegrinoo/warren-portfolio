@@ -200,6 +200,17 @@ describe('the stream', () => {
     )
   })
 
+  it('forwards a retract event like any other, in order', async () => {
+    const retract = { type: 'retract', message: 'Retiré esta respuesta porque no cumplía las reglas del asistente.' }
+    mockStream.mockImplementation(async function* () {
+      yield { type: 'text', text: '```' }
+      yield retract
+      yield { type: 'done' }
+    })
+    const res = await POST(post({ message: 'hola' }))
+    expect(await res.text()).toBe([{ type: 'text', text: '```' }, retract, { type: 'done' }].map(e => `data: ${JSON.stringify(e)}\n\n`).join(''))
+  })
+
   it('hands the orchestration the session client, the user, the trimmed message, the context, the settings and a signal', async () => {
     const context = { path: '/activo/GGAL', ticker: 'GGAL', chartSymbol: 'BCBA:GGAL' }
     await (await POST(post({ message: '  hola  ', context }))).text()
