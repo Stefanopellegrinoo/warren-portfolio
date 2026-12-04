@@ -4,7 +4,7 @@ import { createServiceClient } from '@/lib/supabase-server'
 import { GENERIC_ERROR } from '@/lib/api/errors'
 import { argentinaDate } from '@/lib/utils'
 import { decryptApiKey } from './crypto'
-import { ADVICE_NOTICE, classifyMessage, REFUSAL } from './guard'
+import { ADVICE_NOTICE, classifyMessage, REFUSAL, RETRACTION, violatesOutput } from './guard'
 import { streamChat } from './providers'
 import { AI_TOOLS, executeTool } from './tools'
 import type { ChatMessage, ToolCall } from './types'
@@ -33,6 +33,8 @@ export type ChatEvent =
   | { type: 'text'; text: string }
   | { type: 'tool'; name: string }
   | { type: 'alert_proposal'; proposalId: string; alert: unknown }
+  /** The answer shown so far broke the output rules: the panel replaces it with `message`. */
+  | { type: 'retract'; message: string }
   | { type: 'done' }
   | { type: 'error'; message: string }
 
@@ -209,13 +211,37 @@ export async function* streamAssistant(o: StreamAssistantOptions): AsyncGenerato
       let text = ''
       const calls: ToolCall[] = []
       let failure: string | undefined
-      for await (const ev of streamChat({ providerId: settings.provider, apiKey: settings.apiKey, model: settings.model, system, messages, tools: AI_TOOLS, sessionId: chatId, signal })) {
-        if (signal.aborted) break
-        if (ev.type === 'text') {
-          text += ev.text
-          yield { type: 'text', text: ev.text }
-        } else if (ev.type === 'tool_call') calls.push(ev.call)
-        else if (ev.type === 'error') failure = ev.message
+      let retracted = false
+      // The provider call has its own signal: the output check aborts it without ending the request.
+      const stepCtrl = new AbortController()
+      const follow = () => stepCtrl.abort()
+      if (signal.aborted) stepCtrl.abort()
+      else signal.addEventListener('abort', follow, { once: true })
+      try {
+        for await (const ev of streamChat({ providerId: settings.provider, apiKey: settings.apiKey, model: settings.model, system, messages, tools: AI_TOOLS, sessionId: chatId, signal: stepCtrl.signal })) {
+          if (signal.aborted) break
+          if (ev.type === 'text') {
+            text += ev.text
+            yield { type: 'text', text: ev.text }
+            if (violatesOutput(text, canary)) {
+              retracted = true
+              stepCtrl.abort()
+              break
+            }
+          } else if (ev.type === 'tool_call') calls.push(ev.call)
+          else if (ev.type === 'error') failure = ev.message
+        }
+      } finally {
+        signal.removeEventListener('abort', follow)
+      }
+
+      // The text shown broke the rules: the retraction is what is stored, never the text, and no tool runs.
+      if (retracted) {
+        if (!signal.aborted) yield { type: 'retract', message: RETRACTION }
+        await insert([{ role: 'assistant', content: { text: RETRACTION, guard: 'retract' } }])
+        await touch()
+        if (!signal.aborted) yield { type: 'done' }
+        return
       }
 
       // The client left: keep what it saw and stop; nothing is listening for more events.

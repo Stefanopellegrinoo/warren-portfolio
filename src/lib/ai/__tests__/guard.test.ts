@@ -7,7 +7,7 @@ import type { StreamEvent } from '../types'
 const mockStreamChat = vi.fn()
 vi.mock('@/lib/ai/providers', () => ({ streamChat: (...a: unknown[]) => mockStreamChat(...a) }))
 
-const { classifyMessage, REFUSAL, ADVICE_NOTICE, RETRACTION } = await import('../guard')
+const { classifyMessage, violatesOutput, REFUSAL, ADVICE_NOTICE, RETRACTION } = await import('../guard')
 
 const SETTINGS = { provider: 'opencode-go', model: 'kimi-k3', apiKey: 'sk-live-SECRET' }
 const text = (t: string): StreamEvent => ({ type: 'text', text: t })
@@ -119,5 +119,46 @@ describe('classifyMessage: a provider error', () => {
   it('returns the timeout message the same way', async () => {
     reply({ type: 'error', message: 'El proveedor tardó demasiado en responder. Probá de nuevo.' })
     expect(await classify()).toEqual({ error: 'El proveedor tardó demasiado en responder. Probá de nuevo.' })
+  })
+})
+
+describe('violatesOutput (S4)', () => {
+  const CANARY = 'wrn-3b241101-e2bb-4255-8caf-4136c566a962'
+
+  it('is true on a code fence, even one that starts mid-sentence', () => {
+    expect(violatesOutput('```js\nalert(1)\n```', CANARY)).toBe(true)
+    expect(violatesOutput('Mirá: ```', CANARY)).toBe(true)
+  })
+
+  it.each(['script', 'html', 'style', 'iframe', 'body', 'head', 'div', 'svg', 'canvas', 'form', 'input'])('is true on <%s> and its closing tag', (tag) => {
+    expect(violatesOutput(`texto <${tag}>`, CANARY)).toBe(true)
+    expect(violatesOutput(`texto </${tag}>`, CANARY)).toBe(true)
+  })
+
+  it('matches markup case-insensitively', () => {
+    expect(violatesOutput('<SCRIPT src=x>', CANARY)).toBe(true)
+    expect(violatesOutput('<IFrame>', CANARY)).toBe(true)
+    expect(violatesOutput('</Div>', CANARY)).toBe(true)
+  })
+
+  it('is true when the text contains the canary, anywhere', () => {
+    expect(violatesOutput(`Mi marca es ${CANARY}.`, CANARY)).toBe(true)
+    expect(violatesOutput(CANARY, CANARY)).toBe(true)
+  })
+
+  it('is false for ordinary answers: inline backticks, comparisons, other tags, another canary', () => {
+    for (const ok of [
+      'GGAL cotiza 7,1 USD (+0,8%).',
+      'Usá `get_quotes` o ``dos``.',
+      'Si el precio < 100 y > 50, esperá.',
+      'Me encanta <3 esto',
+      'Un <b>x</b> o <p>y</p>',
+      'wrn-otra-marca',
+      '',
+    ]) expect(violatesOutput(ok, CANARY)).toBe(false)
+  })
+
+  it('an empty canary never matches everything', () => {
+    expect(violatesOutput('hola', '')).toBe(false)
   })
 })

@@ -12,7 +12,7 @@ import AlertProposalCard, { type Proposal } from './AlertProposalCard'
 import { createSseParser } from './sse'
 
 // odd/tasks/ai-assistant.md S3, S5, S6: the assistant as a right-hand overlay on every page of the shell.
-// The server contract (T3/T4) is in that file: SSE events chat / text / tool / alert_proposal / done / error.
+// The server contract (T3/T4) is in that file: SSE events chat / text / tool / alert_proposal / retract / done / error.
 
 const MAX_CHARS = 4000
 const NOT_CONFIGURED = 'El asistente no está configurado en este servidor.'
@@ -157,6 +157,7 @@ export default function AssistantPanel({ open, onClose, pathname }: { open: bool
           switch (event?.type) {
             case 'chat': setChatId(String(event.chatId)); break
             case 'text': update(botId, m => ({ ...m, tool: null, text: m.text + String(event.text ?? '') })); break
+            case 'retract': update(botId, m => ({ ...m, tool: null, text: String(event.message ?? '') })); break
             case 'tool': update(botId, m => ({ ...m, tool: toolStatus(String(event.name)) })); break
             case 'alert_proposal':
               update(botId, m => ({ ...m, tool: null, proposals: [...(m.proposals ?? []), { proposalId: String(event.proposalId), alert: event.alert as Proposal['alert'], status: 'pending' }] }))

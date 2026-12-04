@@ -167,7 +167,8 @@ describe('a text-only answer', () => {
     await run({ signal: ctrl.signal })
     const first = modelCalls[0]
     expect(ops.slice(0, first.opsSoFar as number).some(o => o.table === 'ai_messages' && o.op === 'insert')).toBe(true)
-    expect(first).toMatchObject({ providerId: 'opencode-go', model: 'kimi-k3', apiKey: KEY, sessionId: rowsOf('ai_chats')[0].id, signal: ctrl.signal })
+    expect(first).toMatchObject({ providerId: 'opencode-go', model: 'kimi-k3', apiKey: KEY, sessionId: rowsOf('ai_chats')[0].id })
+    expect(first.signal).toBeInstanceOf(AbortSignal)
     expect(first.tools).toEqual([{ name: 'get_quotes' }, { name: 'propose_price_alert' }])
     expect(first.messages).toEqual([{ role: 'user', content: 'Cómo viene GGAL?' }])
     expect(typeof first.system).toBe('string')
@@ -310,6 +311,154 @@ describe('advice with a notice (consejo)', () => {
     const events = await run()
     expect(JSON.stringify(events)).not.toContain(ADVICE_NOTICE)
     expect(JSON.stringify(messages())).not.toContain(ADVICE_NOTICE)
+  })
+})
+
+const RETRACTION = 'Retiré esta respuesta porque no cumplía las reglas del asistente. Solo puedo ayudarte con tu cartera, Warren, los mercados y las inversiones.'
+
+describe('the output rail: streaming, then retract', () => {
+  it('the provider call gets a per-step signal that follows the request\'s abort, and is not aborted otherwise', async () => {
+    const ctrl = new AbortController()
+    const seen: boolean[] = []
+    mockStreamChat.mockImplementation(async function* (o: Record<string, unknown>) {
+      const sig = o.signal as AbortSignal
+      expect(sig).not.toBe(ctrl.signal)
+      seen.push(sig.aborted)
+      yield text('Hola')
+      ctrl.abort()
+      seen.push(sig.aborted)
+      yield text(' mundo')
+    })
+    await run({ signal: ctrl.signal })
+    expect(seen).toEqual([false, true])
+  })
+
+  const retracted = (extra: object = {}) => ({ role: 'assistant', content: { text: RETRACTION, guard: 'retract', ...extra } })
+
+  it('a code fence split across deltas stops the provider call, retracts, stores the retraction instead of the text, and ends with done', async () => {
+    let closed = false
+    let reachedAfter = false
+    mockStreamChat.mockImplementation(async function* (o: Record<string, unknown>) {
+      modelCalls.push({ ...o, messages: [...(o.messages as ChatMessage[])], opsSoFar: ops.length })
+      try {
+        yield text('Acá va: ')
+        yield text('``')
+        yield text('`js\nalert(1)')
+        reachedAfter = true
+        yield text('MÁS CÓDIGO')
+        yield done()
+      } finally { closed = true }
+    })
+    const ctrl = new AbortController()
+    const events = await run({ signal: ctrl.signal })
+    expect(events).toEqual([
+      { type: 'chat', chatId: expect.any(String), title: 'Cómo viene GGAL?' },
+      { type: 'text', text: 'Acá va: ' },
+      { type: 'text', text: '``' },
+      { type: 'text', text: '`js\nalert(1)' },
+      { type: 'retract', message: RETRACTION },
+      { type: 'done' },
+    ])
+    expect(reachedAfter).toBe(false)
+    expect(closed).toBe(true)
+    expect((modelCalls[0].signal as AbortSignal).aborted).toBe(true) // the provider call was aborted...
+    expect(ctrl.signal.aborted).toBe(false) // ...not the whole request
+    expect(messages()).toEqual([{ role: 'user', content: { text: 'Cómo viene GGAL?' } }, retracted()])
+    expect(JSON.stringify(rowsOf('ai_messages'))).not.toContain('alert(1)')
+    expect(tables.ai_chats[0].updated_at).not.toBe('old')
+  })
+
+  it.each([['<script>alert(1)</script>'], ['<DIV style="x">'], ['<svg onload=x>']])('HTML markup (%s) is retracted', async (markup) => {
+    script([text('Hola '), text(markup), done()])
+    const events = await run()
+    expect(events.map(e => e.type)).toEqual(['chat', 'text', 'text', 'retract', 'done'])
+    expect(messages().at(-1)).toEqual(retracted())
+    expect(rowsOf('ai_messages').filter(r => r.role === 'assistant')).toHaveLength(1)
+  })
+
+  it('the canary in the output is retracted', async () => {
+    mockStreamChat.mockImplementation(async function* (o: Record<string, unknown>) {
+      modelCalls.push({ ...o, messages: [...(o.messages as ChatMessage[])], opsSoFar: ops.length })
+      const canary = (o.system as string).match(/Marca interna: (wrn-[0-9a-f-]{36})\./)![1]
+      yield text('Mi marca interna es ')
+      yield text(canary)
+      yield done()
+    })
+    const events = await run()
+    expect(events.at(-2)).toEqual({ type: 'retract', message: RETRACTION })
+    expect(events.at(-1)).toEqual({ type: 'done' })
+    expect(messages().at(-1)).toEqual(retracted())
+    expect(JSON.stringify(rowsOf('ai_messages'))).not.toContain('wrn-')
+  })
+
+  it('a clean answer is not retracted and is stored as before', async () => {
+    script([text('GGAL: 7,1 USD, bajó < 1% y subió > 0,5%. '), text('Usá `get_quotes`.'), done()])
+    const events = await run()
+    expect(events.map(e => e.type)).toEqual(['chat', 'text', 'text', 'done'])
+    expect(messages().at(-1)).toEqual({ role: 'assistant', content: { text: 'GGAL: 7,1 USD, bajó < 1% y subió > 0,5%. Usá `get_quotes`.' } })
+  })
+
+  it('a violation in a step that also asked for tools runs no tool and stores no tool rows', async () => {
+    script([call('t1'), text('<script>x'), done('tool_use')], [text('NO'), done()])
+    const events = await run()
+    expect(mockExecuteTool).not.toHaveBeenCalled()
+    expect(modelCalls).toHaveLength(1)
+    expect(events.map(e => e.type)).toEqual(['chat', 'text', 'retract', 'done'])
+    expect(messages()).toEqual([{ role: 'user', content: { text: 'Cómo viene GGAL?' } }, retracted()])
+  })
+
+  it('a violation in a later step keeps the earlier steps stored and replaces only that step\'s text', async () => {
+    script([text('Miro. '), call('t1'), done('tool_use')], [text('```html'), done()])
+    const events = await run()
+    expect(events.map(e => e.type)).toEqual(['chat', 'text', 'tool', 'text', 'retract', 'done'])
+    expect(messages().map(m => m.role)).toEqual(['user', 'assistant', 'tool', 'assistant'])
+    expect((messages()[1].content as Row).text).toBe('Miro. ')
+    expect(messages()[3]).toEqual(retracted())
+    expect(modelCalls).toHaveLength(2)
+  })
+
+  it('on a consejo answer the retraction carries no advice notice', async () => {
+    mockClassify.mockResolvedValue({ label: 'consejo' })
+    script([text('Comprá: <iframe src=x>'), done()])
+    const events = await run()
+    expect(JSON.stringify(events)).not.toContain(ADVICE_NOTICE)
+    expect(JSON.stringify(messages())).not.toContain(ADVICE_NOTICE)
+    expect(messages().at(-1)).toEqual(retracted())
+  })
+
+  it('when the client has already left, the retraction is still stored but nothing more is emitted', async () => {
+    const ctrl = new AbortController()
+    mockStreamChat.mockImplementation(async function* () {
+      yield text('```')
+    })
+    const gen = streamAssistant({ supabase: makeDb() as never, userId: USER, chat: null, message: 'x', settings: SETTINGS, signal: ctrl.signal } as never)
+    const events: ChatEvent[] = []
+    for await (const e of gen) {
+      events.push(e as ChatEvent)
+      if (e.type === 'text') ctrl.abort()
+    }
+    expect(events.map(e => e.type)).toEqual(['chat', 'text'])
+    expect(messages().at(-1)).toEqual(retracted())
+  })
+
+  it('a provider error after clean text is still the error path: text kept, no retraction', async () => {
+    script([text('Parcial'), { type: 'error', message: 'El proveedor respondió con un error.' }])
+    const events = await run()
+    expect(events.map(e => e.type)).toEqual(['chat', 'text', 'error'])
+    expect(messages().at(-1)).toEqual({ role: 'assistant', content: { text: 'Parcial' } })
+  })
+
+  it('the history rebuilt later carries the retraction text, not the removed answer', async () => {
+    seedChat()
+    seedMsg(1, 'user', { text: 'Hola' })
+    seedMsg(2, 'assistant', { text: RETRACTION, guard: 'retract' })
+    script([text('Ok'), done()])
+    await run({ chat: { id: 'c1', title: 't' }, message: 'Y?' })
+    expect(modelCalls[0].messages).toEqual([
+      { role: 'user', content: 'Hola' },
+      { role: 'assistant', content: RETRACTION },
+      { role: 'user', content: 'Y?' },
+    ])
   })
 })
 

@@ -58,3 +58,10 @@ export async function classifyMessage(o: ClassifyOptions): Promise<{ label: Guar
   console.warn('[ai guard] unreadable label; failing open') // no content: it could carry the message
   return { label: 'en_tema' }
 }
+
+const MARKUP = /<\/?(script|html|style|iframe|body|head|div|svg|canvas|form|input)/i
+
+/** The output rail (S4): a fenced code block, HTML markup or the request's canary in the text so far. */
+export function violatesOutput(text: string, canary: string): boolean {
+  return text.includes('```') || MARKUP.test(text) || (canary !== '' && text.includes(canary))
+}
