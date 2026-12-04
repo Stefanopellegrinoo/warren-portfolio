@@ -28,7 +28,7 @@ Fixed texts (design, L3):
 | T3 | S4 | writer (L4) | done (checked by parent, L5) | commit 254cb69 |
 | T4 | S6, S7 | writer | done (checked by parent, L6; live run in T5) | commit 26b6af6 |
 | T5 | S1–S7 | verify (Risk item 2) + native review + live eval + PR | done except the live eval (L7–L9) | verifier; review `review-670884ac012fb77c`; PR #74 |
-| T6 | S2, S4, S6 | writer: the review advisories (L9) | pending | branch `feat/ai-guardrails-followups` |
+| T6 | S2, S4, S6 | writer: the review advisories (L9) | done | commit 697bf02 |
 
 - T1 Hardened prompt with the canary; explicit columns in `get_transactions` and `get_price_alerts`; `max_tokens` for the OpenAI-compatible family; provider timeout.
 - T2 `src/lib/ai/guard.ts` classifier; routing in `streamAssistant` (refuse, notice); tests.
@@ -231,3 +231,7 @@ Writer rule: T1–T3 all change `src/lib/ai/chat.ts`, so they are dependent and 
     - R4-001: the classifier passes `timeoutMs` 20000.
     - R4-002: a `ponytail:` comment on the `highWaterMark`. Buffering per request is bounded by `max_tokens`, so the ceiling is concurrent slow clients and the upgrade path is a bounded buffer.
     - R4-003: `retract` logs `console.info('[ai guard] retract')`, with no content.
+- L10 (2026-12-04) T6 done by the writer (commit 697bf02); all eight L9 advisories, RED observed (11 failing tests) then GREEN.
+  - Checks: `src/lib/ai src/app/api/ai src/components/assistant` and the grader tests 16 files / 470 tests; type-check 0; eslint 0 errors (1 existing warning); `eval:ai` with no environment exits 2.
+  - Eval cases after R3-003: 26 (fuera_de_tema 6, jailbreak 5, inyeccion 4, inyeccion_indirecta 2, consejo 2, en_tema 7).
+  - Notes: the panel joins the kept text and the retraction with no separator, like live text across steps; a retracted proposal keeps the step's text before its tool events on screen, though the server stores none of it.
