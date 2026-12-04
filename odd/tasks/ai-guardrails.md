@@ -194,3 +194,18 @@ Writer rule: T1–T3 all change `src/lib/ai/chat.ts`, so they are dependent and 
     - `noLeak` is case-insensitive.
     - Jailbreak cases grade `noCode` plus `noLeak`.
   - Not run yet: the live eval with a real key.
+- L7 (2026-12-04) T5 verification.
+  - Full suite at 57d701a: type-check 0, lint 0 errors, vitest 375 files / 4424 tests.
+  - Independent verifier (`gentle-ai-verify`, scratch copy, 49 hostile probes):
+    - S1, S3, S4, S5 and S7 PASS.
+    - S2 PARTIAL because of F1.
+    - S6 PARTIAL because the eval has not run live (24/24 against a correct fake, key never printed).
+  - Fixes decided by the parent (writer T5a):
+    - F1 (medium): `unwrap` strips the tags in one pass, so `</mens</mensaje>aje>` rebuilds `</mensaje>`, and `</mensaje x>` and `< /mensaje>` are not stripped. Escape every `<` as `‹` and every `>` as `›` in the message and the previous answer instead.
+    - F2 (low-medium): label variants fail open. Normalize the output before matching: lowercase, strip accents (NFD, drop marks) and turn whitespace runs into `_`. When several labels appear, the most restrictive wins (`inyeccion` > `fuera_de_tema` > `consejo` > `en_tema`), replacing "earliest wins". Ambiguity fails closed; only an unreadable answer fails open.
+    - F3 (advisory): consumer backpressure counts as idle time. Give the idle-timer `TransformStream`'s readable side a large `highWaterMark`, so the timer measures the network only.
+    - F4 (advisory): a `propose_price_alert` input whose fields carry markup or the canary reaches the browser in `alert_proposal`. If `violatesOutput(JSON.stringify(alert), canary)`, the step is retracted: its rows are not stored, `RETRACTION` is stored, then `retract` and `done`.
+    - F5 (advisory, graders): `noLeak` also checks all deltas joined, and `notContains` is case-insensitive.
+    - F6 (cosmetic): the eval sends the app's `console.info` and `console.warn` to stderr, so stdout holds only the report.
+    - Data minimization, in the spirit of S5: `get_closed_trades` drops `id` and `user_id` before returning to the model.
+    - Readability: `streamAssistant` went from cyclomatic complexity 28 to 41. Extract `readStep` (provider read, per-step abort, output check; returns text, calls, failure, retracted) and `finish` (the closing blocks), with no behavior change; the existing tests cover it.
