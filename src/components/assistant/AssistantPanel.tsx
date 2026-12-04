@@ -158,7 +158,10 @@ export default function AssistantPanel({ open, onClose, pathname }: { open: bool
           switch (event?.type) {
             case 'chat': setChatId(String(event.chatId)); break
             case 'text': update(botId, m => ({ ...m, tool: null, text: m.text + String(event.text ?? '') })); break
-            case 'retract': update(botId, m => ({ ...m, tool: null, text: m.text.slice(0, m.stepAt ?? 0) + String(event.message ?? '') })); break
+            case 'retract': update(botId, m => {
+              const kept = m.text.slice(0, m.stepAt ?? 0).trimEnd()
+              return { ...m, tool: null, text: (kept ? `${kept}\n\n` : '') + String(event.message ?? '') }
+            }); break
             case 'tool': update(botId, m => ({ ...m, tool: toolStatus(String(event.name)), stepAt: m.text.length })); break
             case 'alert_proposal':
               update(botId, m => ({ ...m, tool: null, proposals: [...(m.proposals ?? []), { proposalId: String(event.proposalId), alert: event.alert as Proposal['alert'], status: 'pending' }] }))

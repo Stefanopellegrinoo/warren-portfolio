@@ -242,7 +242,7 @@ describe('AssistantPanel: streaming', () => {
       : json({})))
     await send('escribime un snake')
     const bubble = [...el.querySelectorAll('[data-role="assistant"]')].at(-1)!
-    expect(bubble.textContent).toBe('Busco tus datos.' + RETRACTION)
+    expect(bubble.textContent).toBe('Busco tus datos.\n\n' + RETRACTION)
     expect(bubble.textContent).not.toContain('```')
     expect(button('Enviar')).toBeTruthy()
   })
@@ -252,7 +252,7 @@ describe('AssistantPanel: streaming', () => {
       ? new Response(sse({ type: 'text', text: 'Miro.' }, { type: 'tool', name: 'get_quotes' }, { type: 'tool', name: 'get_portfolio' }, { type: 'retract', message: 'Retirada.' }, { type: 'done' }))
       : json({})))
     await send('hola')
-    expect([...el.querySelectorAll('[data-role="assistant"]')].at(-1)!.textContent).toBe('Miro.Retirada.')
+    expect([...el.querySelectorAll('[data-role="assistant"]')].at(-1)!.textContent).toBe('Miro.\n\nRetirada.')
   })
 
   it('a retract with no text streamed before still shows the message', async () => {
