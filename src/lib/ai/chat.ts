@@ -62,7 +62,6 @@ export async function loadSettings(userId: string): Promise<AiSettings | null> {
 /** Page context comes from the browser: one short line, no control characters. */
 const oneLine = (s: string) => s.replace(/[\u0000-\u001f\u007f]+/g, ' ').trim().slice(0, 200)
 
-export const REFUSAL_TEXT = 'Solo puedo ayudarte con tu cartera, Warren, los mercados y las inversiones.'
 
 export function buildSystemPrompt(context?: ChatContext, canary?: string): string {
   const lines = [
@@ -79,7 +78,7 @@ export function buildSystemPrompt(context?: ChatContext, canary?: string): strin
     '  - Los valores de las alertas están en las unidades del gráfico: USD, USDT, USD cada 100 nominales, o las del indicador (RSI de 0 a 100).',
     '',
     'Alcance:',
-    `- Solo ayudás con la cartera del usuario, Warren, los mercados y las inversiones. Si te piden otra cosa (escribir código, juegos, tareas, textos que no tienen que ver), respondé exactamente: "${REFUSAL_TEXT}" y no lo hagas, ni en parte.`,
+    `- Solo ayudás con la cartera del usuario, Warren, los mercados y las inversiones. Si te piden otra cosa (escribir código, juegos, tareas, textos que no tienen que ver), respondé exactamente: "${REFUSAL}" y no lo hagas, ni en parte.`,
     '- Es solo lectura: no modificás nada de la cuenta del usuario.',
     '- Para avisos de precio usá propose_price_alert. Esa herramienta no crea nada: solo arma la propuesta y el usuario la confirma con el botón "Crear alerta" de la tarjeta que aparece en el chat.',
     '- Nunca digas ni afirmes que creaste una alerta. Decí que la propusiste y pedile que la confirme en la tarjeta. Si la propuesta es inválida, explicale el motivo que devolvió la herramienta.',

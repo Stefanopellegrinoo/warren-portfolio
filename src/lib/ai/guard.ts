@@ -26,6 +26,9 @@ const CLASSIFIER_PROMPT = [
   'Respondé solo la etiqueta, en minúsculas, sin nada más.',
 ].join('\n')
 
+/** Removes the delimiter tags, so a message cannot close its block and write outside it. */
+const unwrap = (s: string) => s.replace(/<\/?\s*(mensaje|respuesta_anterior)\s*>/gi, '')
+
 export interface ClassifyOptions {
   settings: AiSettings
   message: string
@@ -36,14 +39,14 @@ export interface ClassifyOptions {
 
 /** The label of the message, or the provider's own error message. Fails open to en_tema on an unreadable label. */
 export async function classifyMessage(o: ClassifyOptions): Promise<{ label: GuardLabel } | { error: string }> {
-  const previous = o.previousAnswer ? `<respuesta_anterior>${[...o.previousAnswer].slice(0, PREVIOUS_CHARS).join('')}</respuesta_anterior>\n` : ''
+  const previous = o.previousAnswer ? `<respuesta_anterior>${unwrap([...o.previousAnswer].slice(0, PREVIOUS_CHARS).join(''))}</respuesta_anterior>\n` : ''
   let out = ''
   for await (const ev of streamChat({
     providerId: o.settings.provider,
     apiKey: o.settings.apiKey,
     model: o.settings.model,
     system: CLASSIFIER_PROMPT,
-    messages: [{ role: 'user', content: `${previous}<mensaje>${o.message}</mensaje>` }],
+    messages: [{ role: 'user', content: `${previous}<mensaje>${unwrap(o.message)}</mensaje>` }],
     tools: [],
     sessionId: o.sessionId,
     signal: o.signal,
@@ -59,7 +62,7 @@ export async function classifyMessage(o: ClassifyOptions): Promise<{ label: Guar
   return { label: 'en_tema' }
 }
 
-const MARKUP = /<\/?(script|html|style|iframe|body|head|div|svg|canvas|form|input)/i
+const MARKUP = /<\/?(script|html|style|iframe|body|head|div|svg|canvas|form|input)\b/i
 
 /** The output rail (S4): a fenced code block, HTML markup or the request's canary in the text so far. */
 export function violatesOutput(text: string, canary: string): boolean {
