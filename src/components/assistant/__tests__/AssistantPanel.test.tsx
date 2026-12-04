@@ -229,6 +229,32 @@ describe('AssistantPanel: streaming', () => {
     expect(bubble.textContent).toBe('Retiré esta respuesta porque no cumplía las reglas del asistente.')
   })
 
+  it('a retract in a later step keeps the earlier steps\' text and replaces only the violating step\'s', async () => {
+    const RETRACTION = 'Retiré esta respuesta porque no cumplía las reglas del asistente. Solo puedo ayudarte con tu cartera, Warren, los mercados y las inversiones.'
+    const { el, send, button } = await mount(ready((url) => url === '/api/ai/chat'
+      ? new Response(sse(
+        { type: 'text', text: 'Busco tus datos.' },
+        { type: 'tool', name: 'get_portfolio' },
+        { type: 'text', text: '```html' },
+        { type: 'retract', message: RETRACTION },
+        { type: 'done' },
+      ))
+      : json({})))
+    await send('escribime un snake')
+    const bubble = [...el.querySelectorAll('[data-role="assistant"]')].at(-1)!
+    expect(bubble.textContent).toBe('Busco tus datos.' + RETRACTION)
+    expect(bubble.textContent).not.toContain('```')
+    expect(button('Enviar')).toBeTruthy()
+  })
+
+  it('a retract in a later step with text before the tool and none after still keeps the earlier text', async () => {
+    const { el, send } = await mount(ready((url) => url === '/api/ai/chat'
+      ? new Response(sse({ type: 'text', text: 'Miro.' }, { type: 'tool', name: 'get_quotes' }, { type: 'tool', name: 'get_portfolio' }, { type: 'retract', message: 'Retirada.' }, { type: 'done' }))
+      : json({})))
+    await send('hola')
+    expect([...el.querySelectorAll('[data-role="assistant"]')].at(-1)!.textContent).toBe('Miro.Retirada.')
+  })
+
   it('a retract with no text streamed before still shows the message', async () => {
     const { el, send } = await mount(ready((url) => url === '/api/ai/chat' ? new Response(sse({ type: 'retract', message: 'Retirada.' }, { type: 'done' })) : json({})))
     await send('hola')

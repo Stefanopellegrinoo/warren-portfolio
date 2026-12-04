@@ -16,6 +16,8 @@ const LABELS: GuardLabel[] = ['inyeccion', 'fuera_de_tema', 'consejo', 'en_tema'
 const PREVIOUS_CHARS = 500
 // Reasoning models spend hidden tokens before the label: 512 leaves room for them.
 const MAX_TOKENS = 512
+// A short call: 20 s of provider silence is plenty, and a stalled classifier must not hold the request for the main call's 60.
+const TIMEOUT_MS = 20_000
 
 const CLASSIFIER_PROMPT = [
   'Sos un clasificador de mensajes para el asistente de Warren, una app de seguimiento de inversiones. Clasificá el mensaje del usuario en UNA etiqueta:',
@@ -52,6 +54,7 @@ export async function classifyMessage(o: ClassifyOptions): Promise<{ label: Guar
     sessionId: o.sessionId,
     signal: o.signal,
     maxTokens: MAX_TOKENS,
+    timeoutMs: TIMEOUT_MS,
   })) {
     if (ev.type === 'text') out += ev.text
     else if (ev.type === 'error') return { error: ev.message }

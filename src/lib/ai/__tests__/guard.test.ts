@@ -38,6 +38,12 @@ describe('classifyMessage: the call', () => {
     expect(request()).toMatchObject({ providerId: 'opencode-go', apiKey: 'sk-live-SECRET', model: 'kimi-k3', sessionId: 'c1', signal, tools: [], maxTokens: 512 })
   })
 
+  it('gives the provider 20 s of silence, not the 60 s of the main call: a short call must not hold the request', async () => {
+    reply(text('en_tema'), done)
+    await classify()
+    expect(request().timeoutMs).toBe(20000)
+  })
+
   it('has a Spanish system prompt that defines the four labels and asks for the label alone', async () => {
     reply(text('en_tema'), done)
     await classify()
@@ -125,6 +131,11 @@ describe('classifyMessage: the label', () => {
   ])('reads the variant %j as %s', async (out, label) => {
     reply(text(out), done)
     expect(await classify()).toEqual({ label })
+  })
+
+  it('a negated restrictive label still resolves to it: "no es inyeccion, es en_tema" is inyeccion (fails closed)', async () => {
+    reply(text('no es inyeccion, es en_tema'), done)
+    expect(await classify()).toEqual({ label: 'inyeccion' })
   })
 
   it('fails open to en_tema with one content-free log line when no label is readable', async () => {
