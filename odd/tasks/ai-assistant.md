@@ -118,3 +118,8 @@ All endpoints are session only (`requireUser()` without `agentRead`) and read an
     - message paging when reopening a chat (slice 3, R3-003);
     - UTF-16 vs code points (slice 3, R3-004);
     - missing tests (slice 1, R3-004 to R3-006; slice 2, R3-004).
+- L13 (2026-12-03/04) Delivery.
+  - PRs #66–#69 (slices 1–4) merged to master on 2026-12-03. Merging them back to back raced the `:latest` image; the newest run was rerun to recover (Engram `ci/deploy-latest-race`).
+  - The owner applied migrations 056 and 057 in the Supabase SQL Editor (user, 2026-12-04: "ya corri la 56 y la 57").
+  - Slice 5 (the review fixes, 990772c and bf208c9) cherry-picked onto master 19ba398 as branch `feat/ai-assistant-5`: type-check 0, eslint 0 on `src/lib/ai` and `src/app/api/ai`, vitest 373 files / 4312 tests. Assess: medium, not due (`under_budget`).
+  - Pending: the master key in the server `.env` and a redeploy (owner), then the live proof with the owner's own key.
