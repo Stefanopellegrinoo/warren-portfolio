@@ -434,10 +434,26 @@ describe('idle timeout', () => {
     fetchMock.mockImplementation((_u: string, init: RequestInit) => new Promise((_res, rej) => {
       init.signal?.addEventListener('abort', () => rej(new DOMException('aborted', 'AbortError')))
     }))
+    const add = vi.spyOn(ctrl.signal, 'addEventListener')
+    const remove = vi.spyOn(ctrl.signal, 'removeEventListener')
     const pending = openai({ signal: ctrl.signal, timeoutMs: 5000 })
     await sleep(5)
     ctrl.abort()
     expect(await pending).toEqual([{ type: 'error', message: 'No se pudo conectar con el proveedor.' }])
+    const added = add.mock.calls.filter(([type]) => type === 'abort').map(([, fn]) => fn)
+    expect(added).toHaveLength(1)
+    expect(remove.mock.calls.filter(([type]) => type === 'abort').map(([, fn]) => fn)).toContain(added[0])
+  })
+
+  it('a finished answer also removes the caller\'s abort listener', async () => {
+    const ctrl = new AbortController()
+    const add = vi.spyOn(ctrl.signal, 'addEventListener')
+    const remove = vi.spyOn(ctrl.signal, 'removeEventListener')
+    fetchMock.mockResolvedValue(sseResponse(chunk({ content: 'x' }) + chunk({}, 'stop') + 'data: [DONE]\n\n'))
+    await openai({ signal: ctrl.signal })
+    const added = add.mock.calls.filter(([type]) => type === 'abort').map(([, fn]) => fn)
+    expect(added).toHaveLength(1)
+    expect(remove.mock.calls.filter(([type]) => type === 'abort').map(([, fn]) => fn)).toContain(added[0])
   })
 })
 

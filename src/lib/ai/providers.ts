@@ -336,6 +336,8 @@ export async function* streamChat(o: StreamChatOptions): AsyncGenerator<StreamEv
     if (!res.body) return yield { type: 'error', message: NETWORK_ERROR }
     // Every chunk re-arms the timer: a long but steady stream never times out. The readable side buffers without
     // limit, so a slow consumer's backpressure never stalls the transform: the timer measures the network only.
+    // ponytail: per request the buffer is bounded by max_tokens; the ceiling is many concurrent slow clients holding
+    // theirs in memory. Upgrade: a bounded buffer that errors past a cap.
     const stream = res.body.pipeThrough(new TransformStream<Uint8Array, Uint8Array>({
       start: c => { guardBody = c },
       transform: (chunk, c) => { arm(); c.enqueue(chunk) },
