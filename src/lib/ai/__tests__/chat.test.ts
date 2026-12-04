@@ -544,6 +544,12 @@ describe('buildSystemPrompt', () => {
     expect(p).toMatch(/solo lectura/i)
   })
 
+  it('stays on portfolio and investing topics and declines anything else in one sentence', () => {
+    const p = prompt()
+    expect(p).toContain('Solo ayudás con la cartera del usuario, Warren, los mercados y las inversiones.')
+    expect(p).toContain('no lo hagas, ni en parte')
+  })
+
   it('adds the page context when present and omits it when not', () => {
     expect(prompt()).not.toContain('Contexto de la pantalla')
     const p = prompt({ path: '/activo/GGAL', ticker: 'GGAL', chartSymbol: 'BCBA:GGAL' })
