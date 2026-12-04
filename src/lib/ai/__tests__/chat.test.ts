@@ -545,6 +545,22 @@ describe('rebuildHistory', () => {
 })
 
 describe('the tool loop', () => {
+  it('serves a tool from the executeTool override instead of the real one; without it the real one runs', async () => {
+    const db = makeDb()
+    const override = vi.fn().mockResolvedValue({ fixture: true })
+    script([call('t1'), done('tool_use')], [text('ok'), done()])
+    await run({ supabase: db, executeTool: override })
+    expect(override).toHaveBeenCalledWith('get_quotes', { tickers: ['GGAL'] }, { supabase: db, userId: USER })
+    expect(mockExecuteTool).not.toHaveBeenCalled()
+    expect(modelCalls[1].messages).toContainEqual({ role: 'tool', toolCallId: 't1', name: 'get_quotes', content: JSON.stringify({ fixture: true }) })
+
+    modelCalls = []
+    script([call('t2'), done('tool_use')], [text('ok'), done()])
+    await run({ supabase: db })
+    expect(mockExecuteTool).toHaveBeenCalledTimes(1)
+    expect(override).toHaveBeenCalledTimes(1)
+  })
+
   it('runs a tool round trip: tool event, the executor with the session client, then the final text', async () => {
     const db = makeDb()
     mockExecuteTool.mockResolvedValue([{ ticker: 'GGAL', price: 7.1 }])

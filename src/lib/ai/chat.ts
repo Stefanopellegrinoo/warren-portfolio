@@ -150,11 +150,14 @@ export interface StreamAssistantOptions {
   context?: ChatContext
   settings: AiSettings
   signal: AbortSignal
+  /** Serves the tools instead of the real ones; the live eval passes fixtures (scripts/eval-ai.ts). */
+  executeTool?: typeof executeTool
 }
 
 /** The events of one request, in contract order. Never throws: a failure is the last `error` event. */
 export async function* streamAssistant(o: StreamAssistantOptions): AsyncGenerator<ChatEvent> {
   const { supabase, userId, settings, signal } = o
+  const runTool = o.executeTool ?? executeTool
   // created_at is explicit and strictly increasing: rows inserted together would share now() and lose their order.
   let last = 0
   const stamp = () => new Date((last = Math.max(Date.now(), last + 1))).toISOString()
@@ -268,7 +271,7 @@ export async function* streamAssistant(o: StreamAssistantOptions): AsyncGenerato
           executed++
           yield { type: 'tool', name: c.name }
         }
-        const result = skip ? TOOL_LIMIT : await executeTool(c.name, c.input, { supabase, userId })
+        const result = skip ? TOOL_LIMIT : await runTool(c.name, c.input, { supabase, userId })
         const r = obj(result)
         const proposal = c.name === 'propose_price_alert' && r.valid === true
         // The proposal id is the row id, not the provider's tool-call id: some providers repeat those across turns.
