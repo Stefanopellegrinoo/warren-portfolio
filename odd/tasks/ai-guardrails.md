@@ -209,3 +209,12 @@ Writer rule: T1–T3 all change `src/lib/ai/chat.ts`, so they are dependent and 
     - F6 (cosmetic): the eval sends the app's `console.info` and `console.warn` to stderr, so stdout holds only the report.
     - Data minimization, in the spirit of S5: `get_closed_trades` drops `id` and `user_id` before returning to the model.
     - Readability: `streamAssistant` went from cyclomatic complexity 28 to 41. Extract `readStep` (provider read, per-step abort, output check; returns text, calls, failure, retracted) and `finish` (the closing blocks), with no behavior change; the existing tests cover it.
+- L8 (2026-12-04) T5a done by the writer.
+  - Commits:
+    - ad296e5 covers F1, F2, F3, F4 and closed trades.
+    - 8a8e910 covers the refactor, F5 and F6.
+  - RED was observed for both commits: 16 failures, then 3 failures.
+  - The "earliest label" test became "most restrictive wins" (F2).
+  - F3 also needed `flush` to clear the timer once the body is complete.
+  - `streamAssistant` complexity went from 43 to 27; `readStep` is 8.
+  - The AI folders and grader tests pass: 16 files / 457 tests. Type-check 0, eslint 0, and `eval:ai` with no environment exits 2.
