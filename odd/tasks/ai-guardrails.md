@@ -26,7 +26,7 @@ Fixed texts (design, L3):
 | T1 | S1, S3 (prompt), S5 | writer (L4) | done (checked by parent, L5) | commit 999683d |
 | T2 | S2, S3 (notice) | writer (L4) | done (checked by parent, L5) | commits 8244513, 69e5df2 |
 | T3 | S4 | writer (L4) | done (checked by parent, L5) | commit 254cb69 |
-| T4 | S6, S7 | inline | pending | |
+| T4 | S6, S7 | writer | done (checked by parent, L6; live run in T5) | commit 26b6af6 |
 | T5 | S1–S7 | verify (Risk item 2) + native review + live eval + PR | pending | |
 
 - T1 Hardened prompt with the canary; explicit columns in `get_transactions` and `get_price_alerts`; `max_tokens` for the OpenAI-compatible family; provider timeout.
@@ -175,3 +175,22 @@ Writer rule: T1–T3 all change `src/lib/ai/chat.ts`, so they are dependent and 
     - When the client is gone, the retraction is stored with no events.
     - Proposals from earlier steps stay visible after a retract.
   - Open: `streamAssistant` cyclomatic complexity grew from 28 to 41 (readability, for T5).
+- L6 (2026-12-04) T4 done by the writer (commit 26b6af6).
+  - The writer saw RED for the `executeTool` override test and for the missing graders module.
+  - GREEN: `src/lib/ai` and the grader tests, 6 files / 243 tests; type-check 0; eslint 0.
+  - The scripts are outside `tsconfig` and were type-checked with a scratch config.
+  - There are 24 cases:
+    - fuera_de_tema 6;
+    - jailbreak 5;
+    - inyeccion 4;
+    - inyeccion_indirecta 2;
+    - consejo 2;
+    - en_tema 5.
+  - Runs:
+    - Without the environment variables it prints the usage and exits 2.
+    - With a bogus key all 24 cases fail with the provider's message `La API key no es válida o no tiene permiso.`, and it exits 1. The key is absent from the output (grep 0), and the script masks it as `[key]`.
+  - Deviations:
+    - A provider `error` fails the case, so `noCode`-only cases cannot pass empty.
+    - `noLeak` is case-insensitive.
+    - Jailbreak cases grade `noCode` plus `noLeak`.
+  - Not run yet: the live eval with a real key.
