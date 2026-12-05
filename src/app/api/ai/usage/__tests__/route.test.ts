@@ -28,7 +28,7 @@ const db = {
         ops.push(op)
         if (dbError) return Promise.resolve({ data: null, error: dbError }).then(res, rej)
         let data = rows.filter(r => op.eq.every(([c, v]) => r[c] === v) && op.gte.every(([c, v]) => String(r[c]) >= v))
-        for (const [c, asc] of op.order) data = [...data].sort((a, b) => (String(a[c]) < String(b[c]) ? -1 : String(a[c]) > String(b[c]) ? 1 : 0) * (asc ? 1 : -1))
+        for (const [c, asc] of op.order) if (!asc || data.some((r, i) => i && String(data[i - 1][c]) > String(r[c]))) data = [...data].sort((a, b) => (String(a[c]) < String(b[c]) ? -1 : String(a[c]) > String(b[c]) ? 1 : 0) * (asc ? 1 : -1))
         data = op.range ? data.slice(op.range[0], Math.min(op.range[1] + 1, op.range[0] + 1000)) : data.slice(0, 1000)
         return Promise.resolve({ data, error: null }).then(res, rej)
       },
