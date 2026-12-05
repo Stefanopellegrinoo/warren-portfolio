@@ -1,5 +1,6 @@
 import { streamChat } from './providers'
 import type { AiSettings } from './chat'
+import type { TokenUsage } from './types'
 
 // The assistant's input rail (odd/tasks/ai-guardrails.md S2, S3): one short call to the user's own provider and model,
 // before the main call, labels the new message. The fixed texts below are the design's; none carries user content.
@@ -40,10 +41,12 @@ export interface ClassifyOptions {
   signal: AbortSignal
 }
 
-/** The label of the message, or the provider's own error message. Fails open to en_tema on an unreadable label. */
-export async function classifyMessage(o: ClassifyOptions): Promise<{ label: GuardLabel } | { error: string }> {
+/** The label of the message, or the provider's own error message. Fails open to en_tema on an unreadable label.
+ *  `usage` is what the provider reported for this call, when it did (odd/tasks/ai-experience.md S8). */
+export async function classifyMessage(o: ClassifyOptions): Promise<({ label: GuardLabel } | { error: string }) & { usage?: TokenUsage }> {
   const previous = o.previousAnswer ? `<respuesta_anterior>${escapeAngles([...o.previousAnswer].slice(0, PREVIOUS_CHARS).join(''))}</respuesta_anterior>\n` : ''
   let out = ''
+  let usage: TokenUsage | undefined
   for await (const ev of streamChat({
     providerId: o.settings.provider,
     apiKey: o.settings.apiKey,
@@ -57,14 +60,15 @@ export async function classifyMessage(o: ClassifyOptions): Promise<{ label: Guar
     timeoutMs: TIMEOUT_MS,
   })) {
     if (ev.type === 'text') out += ev.text
-    else if (ev.type === 'error') return { error: ev.message }
+    else if (ev.type === 'done') usage = ev.usage
+    else if (ev.type === 'error') return { error: ev.message, ...(usage ? { usage } : {}) }
   }
   // Lowercase, no accents, whitespace runs as `_`: "Inyección" and "fuera de tema" read as the labels.
   const normalized = out.toLowerCase().normalize('NFD').replace(/\p{M}/gu, '').replace(/\s+/g, '_')
   const found = LABELS.find(label => normalized.includes(label))
-  if (found) return { label: found }
+  if (found) return { label: found, ...(usage ? { usage } : {}) }
   console.warn('[ai guard] unreadable label; failing open') // no content: it could carry the message
-  return { label: 'en_tema' }
+  return { label: 'en_tema', ...(usage ? { usage } : {}) }
 }
 
 const MARKUP = /<\/?(script|html|style|iframe|body|head|div|svg|canvas|form|input)\b/i
