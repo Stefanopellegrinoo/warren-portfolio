@@ -4,7 +4,8 @@
 -- WHAT: ai_usage (one row per provider call: the classifier call of a message, and each answer step). The tokens are
 --   what the provider reported; chat_id is set null when the chat is deleted, so the stats survive it.
 -- SAFETY: RLS, owner-only. `authenticated` reads and inserts only its own rows (auth.uid() = user_id); there is no
---   update or delete grant, so a row never changes; rows go with the user through the cascade. A user can insert
+--   update or delete grant, so a row never changes; a row may point only at a chat of its own user (or none), so
+--   nobody attaches usage to another user's chat or probes chat ids; rows go with the user through the cascade. A user can insert
 --   made-up rows for themselves, which only skews their own stats. `anon` gets nothing.
 -- Proof: scripts/ai-usage-rls-proof.sh (throwaway Docker postgres).
 -- Rollback: drop table public.ai_usage;
@@ -41,6 +42,12 @@ create policy "ai_usage_owner_select"
 create policy "ai_usage_owner_insert"
   on public.ai_usage
   for insert to authenticated
-  with check (auth.uid() = user_id);
+  with check (
+    auth.uid() = user_id
+    and (
+      chat_id is null
+      or exists (select 1 from public.ai_chats c where c.id = chat_id and c.user_id = auth.uid())
+    )
+  );
 
 commit;

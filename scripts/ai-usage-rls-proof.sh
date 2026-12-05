@@ -45,6 +45,7 @@ GRANT EXECUTE ON FUNCTION expect_fail, expect_rows TO anon, authenticated, servi
 -- Seed (service role bypasses RLS): a chat for A, and one usage row per user.
 SET ROLE service_role;
 INSERT INTO ai_chats (id,user_id,title) VALUES ('a1a1a1a1-0000-0000-0000-00000000000a','aaaaaaaa-0000-0000-0000-000000000001','Chat de A');
+INSERT INTO ai_chats (id,user_id,title) VALUES ('b1b1b1b1-0000-0000-0000-00000000000b','bbbbbbbb-0000-0000-0000-000000000002','Chat de B');
 INSERT INTO ai_usage (id,user_id,chat_id,provider,model,kind,input_tokens,output_tokens) VALUES
   ('a6a6a6a6-0000-0000-0000-00000000000a','aaaaaaaa-0000-0000-0000-000000000001','a1a1a1a1-0000-0000-0000-00000000000a','anthropic','claude-x','answer',100,50),
   ('b6b6b6b6-0000-0000-0000-00000000000b','bbbbbbbb-0000-0000-0000-000000000002',NULL,'opencode-go','kimi-k3','classifier',10,2);
@@ -65,6 +66,8 @@ SELECT expect_rows('A inserts own row', $q$INSERT INTO ai_usage (user_id,chat_id
 SELECT expect_rows('A inserts own row without a chat', $q$INSERT INTO ai_usage (user_id,provider,model,kind,input_tokens,output_tokens) VALUES ('aaaaaaaa-0000-0000-0000-000000000001','anthropic','claude-x','answer',7,3) RETURNING 1$q$, 1);
 SELECT expect_rows('A now reads 3 own rows', 'SELECT 1 FROM ai_usage', 3);
 SELECT expect_fail('A inserts a row for B', $q$INSERT INTO ai_usage (user_id,provider,model,kind,input_tokens,output_tokens) VALUES ('bbbbbbbb-0000-0000-0000-000000000002','anthropic','m','answer',1,1)$q$, 'row-level security');
+SELECT expect_fail('A inserts a row on B''s chat', $q$INSERT INTO ai_usage (user_id,chat_id,provider,model,kind,input_tokens,output_tokens) VALUES ('aaaaaaaa-0000-0000-0000-000000000001','b1b1b1b1-0000-0000-0000-00000000000b','anthropic','m','answer',1,1)$q$, 'row-level security');
+SELECT expect_fail('A inserts a row on a chat that does not exist', $q$INSERT INTO ai_usage (user_id,chat_id,provider,model,kind,input_tokens,output_tokens) VALUES ('aaaaaaaa-0000-0000-0000-000000000001','dddddddd-0000-0000-0000-00000000000d','anthropic','m','answer',1,1)$q$, 'row-level security');
 SELECT expect_fail('A updates a row (no update grant)', $q$UPDATE ai_usage SET input_tokens = 0$q$, 'permission denied');
 SELECT expect_fail('A deletes a row (no delete grant)', 'DELETE FROM ai_usage', 'permission denied');
 SELECT expect_fail('A negative tokens through the API role', $q$INSERT INTO ai_usage (user_id,provider,model,kind,input_tokens,output_tokens) VALUES ('aaaaaaaa-0000-0000-0000-000000000001','anthropic','m','answer',-5,0)$q$, 'input_tokens_check');
