@@ -24,7 +24,7 @@ Every new use keeps the guardrails (`odd/tasks/ai-guardrails.md`): user-typed te
 | T2b | S2 | writer, parallel with T2a and T2d | done (L8) | commit 33fddd5 |
 | T2d | S1 | writer, parallel with T2a and T2b | done, not seen in a browser (L8) | commit cf200f7 |
 | T2c | S1, S2 | writer, after T2a and T2b | done, not seen in a browser (L8) | commit b971ab4 |
-| T2e | S1, S2 | visual verification in a scratch copy (parent or verifier) | pending | |
+| T2e | S1, S2 | visual verification in a scratch copy (writer + parent) | done (L9) | screenshots `/tmp/ai-shots/final/` (186) |
 | T3 | S3–S6 | phase B: plan each use (design + spec details) after T2 ships | pending | |
 
 ### T2 design (parent, binding for the writers)
@@ -133,3 +133,23 @@ The visual spec is `design/ai-assistant-ui/01-copiloto-lateral.html`. Tokens com
     - The full suite failed 14 tests in `PortfolioBuilder`, `statistics/page` and `recharts-lazy`, mostly 14-second timeouts.
     - Run alone, those 3 files pass 44/44. None of them is touched by this branch, so the failures came from load; a full rerun is in progress.
   - Not yet seen in a browser: T2e.
+- L9 (2026-12-05) T2e. A writer rendered the real UI in a scratch copy (`/tmp/ai-preview/work`, never committed). The copy had a temporary preview route, open middleware and Playwright fixtures for `/api/ai/*`, including the SSE streams.
+  - It took 186 screenshots: 1440, 1100 and 390px, light and dark, 31 states each.
+  - It found nine gaps against the artboard and fixed them in the real components:
+    1. Grid overflow in the empty state, the message list and the chat list.
+    2. The follow-up chips took too much height; they are now one row that scrolls sideways.
+    3. The composer hint wrapped badly.
+    4. The sidebar entry wrapped; it is now "Asistente", with the accessible name kept.
+    5. The end of an answer was hidden after the chips appeared; it now scrolls to the end when the stream ends.
+    6. Focus was lost after "Enviar"; it now returns to the message box.
+    7. A React `key` was spread into props, and tables had no card surface.
+    8. Quote cards were clipped.
+    9. The settings save bar did not stack on phones.
+  - Items 5 and 6 were test-first.
+  - The parent viewed the conversation at 1440 (light and dark), at 390, and the settings page. All match the artboard's structure.
+  - Checks: 41 files / 644 tests (assistant, shell, trading, asistente); type-check 0; eslint 0 errors. Full suite before the fixes: 4617/4617.
+  - Still different or open:
+    - The Sonner toast does not follow `data-theme` (white in dark); it lives in `src/app/layout.tsx` and affects the whole app.
+    - The alert card has no "Precio disparador" or "Hoy" rows, because the data lacks them.
+    - Chat dates show as `dd/mm`.
+    - Fonts in the preview were local copies, so weight 500 rendered as 400.
