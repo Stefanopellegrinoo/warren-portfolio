@@ -19,9 +19,67 @@ Every new use keeps the guardrails (`odd/tasks/ai-guardrails.md`): user-typed te
 | ID | Specs | Route | Status | Evidence |
 |----|-------|-------|--------|----------|
 | T0 | S1 | writer: design system sync (`design/system.md`, `design/system.html`) | pending | |
-| T1 | S1, S2 | design directions (`design/ai-assistant-ui/`), owner picks one | pending | |
-| T2 | S1, S2 | implement the chosen direction + rich answers; browser screenshots | pending | |
+| T1 | S1, S2 | design directions (`design/ai-assistant-ui/`), owner picks one | done (L6, L7) | commit 3e409a8; chosen `01-copiloto-lateral.html` |
+| T2a | S2 | writer, parallel with T2b and T2d | pending | |
+| T2b | S2 | writer, parallel with T2a and T2d | pending | |
+| T2d | S1 | writer, parallel with T2a and T2b | pending | |
+| T2c | S1, S2 | writer, after T2a and T2b | pending | |
+| T2e | S1, S2 | visual verification in a scratch copy (parent or verifier) | pending | |
 | T3 | S3–S6 | phase B: plan each use (design + spec details) after T2 ships | pending | |
+
+### T2 design (parent, binding for the writers)
+
+The visual spec is `design/ai-assistant-ui/01-copiloto-lateral.html`. Tokens come from `design/system.md`. Every existing behavior contract stays as it is: the alert claim flow, abort, the guardrails, and the chat API errors.
+
+**T2a, the data event (server).**
+
+- After a `get_portfolio` or `get_quotes` step's rows are stored, the stream emits `{ type: 'data', kind: 'positions' | 'quotes', items }`. It goes after that step's proposals and before the next step.
+- Items are trimmed for display:
+  - positions: `ticker`, `market`/`assetType`, `valueUsd`, `weight`, `dayChangePct`, `pnlUsd`, `pnlPct`;
+  - quotes: `ticker`, `price`, `currency`, `changePct`, `updatedAt`.
+- Every percent is a fraction (0,031 = 3,1%), so convert the quotes' `change_pct`.
+- The data comes from the tools, not the model, so the output rail does not apply. React renders it as text.
+- At most 50 positions and 20 quotes.
+- `GET /api/ai/chats/[id]` folds the same `data` blocks into the assistant message that called the tools, derived from the stored tool rows with the same rule as `proposals`. A reloaded chat then shows its cards.
+- `ChatEvent` gains `data`.
+
+**T2b, `RichText`.**
+
+- `src/components/assistant/RichText.tsx` is a small renderer of our own, with no new dependency. It handles paragraphs, `**bold**`, `*italic*`, `` `code` ``, `#`–`###` headings (rendered as strong lines), bullet and numbered lists, and GFM pipe tables (header, separator, rows; numeric columns right-aligned).
+- Signed amounts and percents (`+3,1 %`, `−196,40`, `+USD 74,80`; both `-` and `−`) get `text-ok` or `text-danger`.
+- Links (`[t](u)`) render as their text only. Bare URLs stay plain text. HTML renders as text, since React escapes it. No `dangerouslySetInnerHTML`.
+- It must render partial markdown while streaming without throwing.
+
+**T2d, the "Asistente IA" settings page** (`/asistente`), per board E of the artboard:
+
+- Three numbered cards:
+  1. Provider: choice cards, the OpenCode Go note.
+  2. Model: a searchable list with loading, failure and manual-id states.
+  3. API key: saved / replace / delete, with the security copy "Se guarda cifrada y nunca vuelve al navegador".
+- Then save.
+- It uses the same API endpoints and messages. There are no native `<select>`s. It is keyboard-accessible (listbox or combobox semantics).
+
+**T2c, the panel**, per boards A–D, F and G:
+
+- **Layout:** at ≥1200px a docked 440px column in `AppShell` that pushes the page. Between 820 and 1199px a side sheet with scrim, focus trap and Esc. Under 820px a bottom sheet at full height.
+- **Opening:** `Ctrl+J` toggles it. A stream in progress survives closing, and the opener shows a dot.
+- **Header:** history, new chat, close, and a context line "Viendo <página> · USD CCL".
+- **Messages:** the user bubble on the right; the assistant with a mark and "Warren hh:mm".
+- **Tool activity:** a step list with a check, label, detail and client-measured duration.
+- **Answers:** rendered with `RichText`. The `data` blocks become position cards (with a weight bar) and quote mini-cards under "Datos usados".
+- **Alert card states:** sin crear, creando, creada ("Ver en Alertas"), cancelada, error.
+- **Suggestions:** chips per page ("Para esta página").
+- **Composer:** a send icon button, and stop while streaming.
+- **Guardrail states:** the refusal as a neutral notice, the retraction in warn style, the advice notice as a quiet footnote, and errors with retry.
+- **Empty and not-configured states.**
+- An assistant entry in the `/trading` phone bar (`PhoneBar.tsx`).
+
+**T2e, visual verification.**
+
+- In a scratch copy (never committed): a temporary preview page renders `AppShell` and the panel. Playwright intercepts `/api/ai/*` with fixture responses, including the SSE streams.
+- Screenshots of every state at 1440, 1100 and 390px, in light and dark.
+- Compare them with the artboard and fix the gaps in the real components.
+- Then the owner checks in production after the deploy. This needs no credentials and adds no auth bypass to the app.
 
 ## Log
 
@@ -61,3 +119,4 @@ Every new use keeps the guardrails (`odd/tasks/ai-guardrails.md`): user-typed te
   - The parent viewed board A of all three.
   - All three need tool results in the browser, which is a new SSE event.
   - Canvas opened for the owner's choice.
+- L7 (2026-12-05, user) chose "01 Copiloto lateral (recomendado)". The design was handed off (`implement`; the canvas shows `in_progress`). The other two artboards stay as alternatives. T2 is split into T2a–T2e (design above): T2a, T2b and T2d have disjoint surfaces and run as parallel writers; T2c follows.
