@@ -54,3 +54,10 @@ Every new use keeps the guardrails (`odd/tasks/ai-guardrails.md`): user-typed te
     - trading `Header.tsx` and `PhoneBar.tsx`;
     - `ValueSection.tsx` (day P&L, open result);
     - `HoldingsTable.tsx` and `HoldingsList.tsx`.
+- L6 (2026-12-05) T1 directions written by a writer (commit 3e409a8) in `design/ai-assistant-ui/`. Each artboard has 7 boards: conversation, phone, empty and not-configured, guardrail states, settings, phase-B hooks, dark crop.
+  - `01-copiloto-lateral.html`: a docked panel that pushes the page at ≥1200px, a sheet with scrim below that, and a bottom sheet on phones.
+  - `02-comando-y-hoja.html`: a Ctrl J command bar that expands into a large sheet; answers lead with result cards.
+  - `03-espacio-de-trabajo.html`: a full `/asistente` workspace with history, conversation and a "Datos usados" column with numbered references. The panel becomes compact, and settings move to `/asistente/ajustes`.
+  - The parent viewed board A of all three.
+  - All three need tool results in the browser, which is a new SSE event.
+  - Canvas opened for the owner's choice.
