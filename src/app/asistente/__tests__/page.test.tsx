@@ -3,6 +3,12 @@ import { describe, it, expect, vi, afterEach } from 'vitest'
 import { createRoot } from 'react-dom/client'
 import { act } from 'react-dom/test-utils'
 
+// The page reads ?tab= and replaces the URL when the tab changes (T4b).
+vi.mock('next/navigation', () => ({
+  usePathname: () => '/asistente',
+  useSearchParams: () => new URLSearchParams(),
+  useRouter: () => ({ push: vi.fn(), replace: vi.fn(), refresh: vi.fn() }),
+}))
 vi.mock('sonner', () => ({ toast: { success: vi.fn(), error: vi.fn() } }))
 import AssistantSettingsPage from '../page'
 
