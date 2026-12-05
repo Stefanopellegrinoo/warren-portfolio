@@ -11,6 +11,10 @@ export const runtime = 'nodejs'
 
 const DAYS = 30
 const DAY_MS = 24 * 60 * 60 * 1000
+const PAGE = 1000
+const MAX_PAGES = 50
+
+interface UsageRow { provider: string; model: string; kind: string; input_tokens: number; output_tokens: number; created_at: string }
 
 interface Counts { calls: number; inputTokens: number; outputTokens: number }
 const zero = (): Counts => ({ calls: 0, inputTokens: 0, outputTokens: 0 })
@@ -22,19 +26,28 @@ export async function GET() {
   // Today and the 29 days before it, oldest first. Argentina has no DST (UTC-3 all year), so 24 h steps are whole days.
   const now = Date.now()
   const days = Array.from({ length: DAYS }, (_, i) => argentinaDate(new Date(now - (DAYS - 1 - i) * DAY_MS)))
-  const { data, error } = await auth.supabase
-    .from('ai_usage')
-    .select('provider, model, kind, input_tokens, output_tokens, created_at')
-    .eq('user_id', auth.user.id)
-    .gte('created_at', `${days[0]}T00:00:00-03:00`)
-  if (error) return serverError('API /ai/usage', error)
+  // Pages of PAGE rows, oldest first (a stable order for .range), until a short page: PostgREST caps a response (1000 by default).
+  // ponytail: 50 pages = 50,000 rows per 30 days is the ceiling; beyond it the totals undercount. Upgrade: a SQL aggregate view.
+  const data: UsageRow[] = []
+  for (let page = 0; page < MAX_PAGES; page++) {
+    const { data: rows, error } = await auth.supabase
+      .from('ai_usage')
+      .select('provider, model, kind, input_tokens, output_tokens, created_at')
+      .eq('user_id', auth.user.id)
+      .gte('created_at', `${days[0]}T00:00:00-03:00`)
+      .order('created_at', { ascending: true })
+      .range(page * PAGE, (page + 1) * PAGE - 1)
+    if (error) return serverError('API /ai/usage', error)
+    data.push(...(rows ?? []))
+    if ((rows?.length ?? 0) < PAGE) break
+  }
 
-  // ponytail: JS aggregation; a SQL view when a user has many thousands of rows (PostgREST also caps a response, 1000 rows by default)
+  // ponytail: JS aggregation; a SQL view when a user has many thousands of rows
   const totals = { questions: 0, ...zero() }
   const byDay = new Map(days.map(date => [date, zero()]))
   const byModel = new Map<string, Counts & { provider: string; model: string }>()
   const add = (c: Counts, input: number, output: number) => { c.calls++; c.inputTokens += input; c.outputTokens += output }
-  for (const r of data ?? []) {
+  for (const r of data) {
     const day = byDay.get(argentinaDate(new Date(r.created_at)))
     if (!day) continue
     const input = Number(r.input_tokens), output = Number(r.output_tokens)

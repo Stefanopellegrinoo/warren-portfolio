@@ -11,20 +11,25 @@ vi.mock('@/lib/ai/crypto', () => ({ aiConfigured: () => mockConfigured() }))
 
 type Row = Record<string, unknown>
 let rows: Row[]
-let ops: { table: string; cols?: string; eq: [string, unknown][]; gte: [string, string][] }[]
+let ops: { table: string; cols?: string; eq: [string, unknown][]; gte: [string, string][]; order: [string, boolean][]; range?: [number, number] }[]
 let dbError: unknown
-// A supabase-js stand-in: select with eq and gte filters, applied like PostgREST.
+// A supabase-js stand-in: select with eq and gte filters, order and range, applied like PostgREST (a response never
+// carries more than 1000 rows, even without a range).
 const db = {
   from(table: string) {
-    const op = { table, cols: undefined as string | undefined, eq: [] as [string, unknown][], gte: [] as [string, string][] }
+    const op = { table, cols: undefined as string | undefined, eq: [] as [string, unknown][], gte: [] as [string, string][], order: [] as [string, boolean][], range: undefined as [number, number] | undefined }
     const chain = {
       select: (c: string) => { op.cols = c; return chain },
       eq: (c: string, v: unknown) => { op.eq.push([c, v]); return chain },
       gte: (c: string, v: string) => { op.gte.push([c, v]); return chain },
+      order: (c: string, o: { ascending: boolean }) => { op.order.push([c, o.ascending]); return chain },
+      range: (a: number, b: number) => { op.range = [a, b]; return chain },
       then: (res: (v: unknown) => unknown, rej?: (e: unknown) => unknown) => {
         ops.push(op)
         if (dbError) return Promise.resolve({ data: null, error: dbError }).then(res, rej)
-        const data = rows.filter(r => op.eq.every(([c, v]) => r[c] === v) && op.gte.every(([c, v]) => String(r[c]) >= v))
+        let data = rows.filter(r => op.eq.every(([c, v]) => r[c] === v) && op.gte.every(([c, v]) => String(r[c]) >= v))
+        for (const [c, asc] of op.order) data = [...data].sort((a, b) => (String(a[c]) < String(b[c]) ? -1 : String(a[c]) > String(b[c]) ? 1 : 0) * (asc ? 1 : -1))
+        data = op.range ? data.slice(op.range[0], Math.min(op.range[1] + 1, op.range[0] + 1000)) : data.slice(0, 1000)
         return Promise.resolve({ data, error: null }).then(res, rej)
       },
     }
@@ -83,7 +88,42 @@ describe('GET /api/ai/usage', () => {
       cols: 'provider, model, kind, input_tokens, output_tokens, created_at',
       eq: [['user_id', 'u1']],
       gte: [['created_at', '2026-11-06T00:00:00-03:00']],
+      order: [['created_at', true]],
+      range: [0, 999],
     }])
+  })
+
+  it('reads the window in pages of 1000 until a short page, so the row cap never truncates the totals', async () => {
+    rows = Array.from({ length: 2500 }, (_, i) => row({ created_at: new Date(Date.parse('2026-12-05T10:00:00.000Z') + i * 1000).toISOString(), input_tokens: 2, output_tokens: 1 }))
+    const body = await (await GET()).json()
+    expect(body.totals).toEqual({ questions: 0, calls: 2500, inputTokens: 5000, outputTokens: 2500 })
+    expect(body.byModel).toEqual([{ provider: 'anthropic', model: 'claude-x', calls: 2500, inputTokens: 5000, outputTokens: 2500 }])
+    expect(ops.map(o => o.range)).toEqual([[0, 999], [1000, 1999], [2000, 2999]])
+  })
+
+  it('a window of exactly 1000 rows costs one extra empty page and counts every row once', async () => {
+    rows = Array.from({ length: 1000 }, (_, i) => row({ created_at: new Date(Date.parse('2026-12-05T10:00:00.000Z') + i * 1000).toISOString() }))
+    const { totals } = await (await GET()).json()
+    expect(totals.calls).toBe(1000)
+    expect(ops.map(o => o.range)).toEqual([[0, 999], [1000, 1999]])
+  })
+
+  it('stops at 50 pages (50,000 rows)', async () => {
+    rows = Array.from({ length: 51_000 }, (_, i) => row({ created_at: new Date(Date.parse('2026-12-01T00:00:00.000Z') + i * 1000).toISOString() }))
+    const { totals } = await (await GET()).json()
+    expect(ops).toHaveLength(50)
+    expect(totals.calls).toBe(50_000)
+  })
+
+  it('a database failure on a later page is still the generic 500', async () => {
+    vi.spyOn(console, 'error').mockImplementation(() => {})
+    rows = Array.from({ length: 1500 }, () => row())
+    const real = db.from.bind(db)
+    let n = 0
+    const spy = vi.spyOn(db, 'from').mockImplementation((t: string) => { if (++n === 2) dbError = { message: 'boom' }; return real(t) })
+    const res = await GET()
+    spy.mockRestore()
+    expect(res.status).toBe(500)
   })
 
   it('totals: questions are the classifier rows, calls are all rows, tokens are summed', async () => {
