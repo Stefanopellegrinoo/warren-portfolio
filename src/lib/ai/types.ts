@@ -24,11 +24,18 @@ export type ChatMessage =
 
 export type StopReason = 'end' | 'tool_use' | 'max_tokens' | 'other'
 
+/** The tokens the provider reported for one call (odd/tasks/ai-experience.md S8). */
+export interface TokenUsage {
+  inputTokens: number
+  outputTokens: number
+}
+
 /** What a provider stream yields, in order: text and tool calls, then exactly one done or error. */
 export type StreamEvent =
   | { type: 'text'; text: string }
   | { type: 'tool_call'; call: ToolCall }
-  | { type: 'done'; stopReason: StopReason }
+  /** `usage` is omitted when the provider sent none. */
+  | { type: 'done'; stopReason: StopReason; usage?: TokenUsage }
   | { type: 'error'; status?: number; message: string }
 
 /** What a server-side tool runs with: the signed-in user's own session client, under RLS. */

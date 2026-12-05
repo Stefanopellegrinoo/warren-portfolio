@@ -156,6 +156,35 @@ describe('anthropic stream', () => {
     expect(await run()).toEqual([{ type: 'text', text: 'Ho' }, { type: 'text', text: 'la' }, { type: 'done', stopReason: 'end' }])
   })
 
+  it('done carries the usage: input tokens from message_start, output tokens from message_delta (S8)', async () => {
+    fetchMock.mockResolvedValue(sseResponse(
+      ev('message_start', { type: 'message_start', message: { usage: { input_tokens: 25, output_tokens: 1 } } }) +
+      ev('content_block_delta', { type: 'content_block_delta', index: 0, delta: { type: 'text_delta', text: 'Hola' } }) +
+      ev('message_delta', { type: 'message_delta', delta: { stop_reason: 'end_turn' }, usage: { output_tokens: 42 } }) +
+      ev('message_stop', { type: 'message_stop' }),
+    ))
+    expect(await run()).toEqual([{ type: 'text', text: 'Hola' }, { type: 'done', stopReason: 'end', usage: { inputTokens: 25, outputTokens: 42 } }])
+  })
+
+  it('done carries the usage on a tool_use stop too', async () => {
+    fetchMock.mockResolvedValue(sseResponse(
+      ev('message_start', { type: 'message_start', message: { usage: { input_tokens: 7 } } }) +
+      ev('message_delta', { type: 'message_delta', delta: { stop_reason: 'tool_use' }, usage: { output_tokens: 3 } }),
+    ))
+    expect(await run()).toEqual([{ type: 'done', stopReason: 'tool_use', usage: { inputTokens: 7, outputTokens: 3 } }])
+  })
+
+  it('done has no usage key when the provider sent none', async () => {
+    fetchMock.mockResolvedValue(sseResponse(ev('message_delta', { type: 'message_delta', delta: { stop_reason: 'end_turn' } })))
+    const [done] = await run()
+    expect(done).toStrictEqual({ type: 'done', stopReason: 'end' })
+  })
+
+  it('usage with only one side counts the missing side as 0', async () => {
+    fetchMock.mockResolvedValue(sseResponse(ev('message_delta', { type: 'message_delta', delta: { stop_reason: 'end_turn' }, usage: { output_tokens: 9 } })))
+    expect(await run()).toEqual([{ type: 'done', stopReason: 'end', usage: { inputTokens: 0, outputTokens: 9 } }])
+  })
+
   it('accumulates fragmented input_json_delta and emits the tool call at block stop', async () => {
     fetchMock.mockResolvedValue(sseResponse(
       ev('content_block_start', { type: 'content_block_start', index: 1, content_block: { type: 'tool_use', id: 'toolu_1', name: 'get_positions', input: {} } }) +
@@ -217,7 +246,7 @@ describe('openai-compatible stream (opencode-go)', () => {
     expect(init.method).toBe('POST')
     expect(headers).toEqual({ Authorization: `Bearer ${KEY}`, 'content-type': 'application/json', 'User-Agent': 'warren/1.0', 'x-opencode-session': 'chat-9' })
     expect(body).toEqual({
-      model: 'm-1', stream: true, max_tokens: 4096,
+      model: 'm-1', stream: true, stream_options: { include_usage: true }, max_tokens: 4096,
       tools: [{ type: 'function', function: { name: 'get_positions', description: 'Lista posiciones', parameters: TOOLS[0].inputSchema } }],
       messages: [
         { role: 'system', content: 'Sos Warren.' },
@@ -292,6 +321,43 @@ describe('openai-compatible stream (opencode-go)', () => {
   it.each([['stop', 'end'], ['tool_calls', 'tool_use'], ['length', 'max_tokens'], ['content_filter', 'other']])('finish_reason %s is %s', async (raw, mapped) => {
     fetchMock.mockResolvedValue(sseResponse(chunk({}, raw) + 'data: [DONE]\n\n'))
     expect(await run()).toEqual([{ type: 'done', stopReason: mapped }])
+  })
+
+  it('a usage chunk with empty choices before [DONE] puts the usage on done (S8)', async () => {
+    const usage = (u: object) => `data: ${JSON.stringify({ choices: [], usage: u })}\n\n`
+    fetchMock.mockResolvedValue(sseResponse(
+      chunk({ content: 'Hola' }) + chunk({}, 'stop') + usage({ prompt_tokens: 30, completion_tokens: 12, total_tokens: 42 }) + 'data: [DONE]\n\n',
+    ))
+    expect(await run()).toEqual([{ type: 'text', text: 'Hola' }, { type: 'done', stopReason: 'end', usage: { inputTokens: 30, outputTokens: 12 } }])
+  })
+
+  it('usage in the finish chunk itself is read, and a stream that ends without [DONE] still ends with done', async () => {
+    fetchMock.mockResolvedValue(sseResponse(`data: ${JSON.stringify({ choices: [{ delta: {}, finish_reason: 'length' }], usage: { prompt_tokens: 5, completion_tokens: 6 } })}\n\n`))
+    expect(await run()).toEqual([{ type: 'done', stopReason: 'max_tokens', usage: { inputTokens: 5, outputTokens: 6 } }])
+  })
+
+  it('tool calls, their order and the tool_use stop reason survive the usage chunk coming last', async () => {
+    fetchMock.mockResolvedValue(sseResponse(
+      chunk({ tool_calls: [{ index: 0, id: 'call_a', function: { name: 'get_positions', arguments: '{}' } }] }) + chunk({}, 'stop') +
+      `data: ${JSON.stringify({ choices: [], usage: { prompt_tokens: 1, completion_tokens: 2 } })}\n\n` + 'data: [DONE]\n\n',
+    ))
+    expect(await run()).toEqual([
+      { type: 'tool_call', call: { id: 'call_a', name: 'get_positions', input: {} } },
+      { type: 'done', stopReason: 'tool_use', usage: { inputTokens: 1, outputTokens: 2 } },
+    ])
+  })
+
+  it('done has no usage key when the provider sent none', async () => {
+    fetchMock.mockResolvedValue(sseResponse(chunk({ content: 'a' }) + chunk({}, 'stop') + 'data: [DONE]\n\n'))
+    expect((await run()).at(-1)).toStrictEqual({ type: 'done', stopReason: 'end' })
+  })
+
+  it('invalid tool-call JSON is still one error, even with a usage chunk after it', async () => {
+    fetchMock.mockResolvedValue(sseResponse(
+      chunk({ tool_calls: [{ index: 0, id: 'a', function: { name: 'n', arguments: '{"x"' } }] }) + chunk({}, 'tool_calls') +
+      `data: ${JSON.stringify({ choices: [], usage: { prompt_tokens: 1, completion_tokens: 2 } })}\n\n` + 'data: [DONE]\n\n',
+    ))
+    expect(await run()).toEqual([{ type: 'error', message: 'El proveedor devolvió una respuesta inválida.' }])
   })
 
   it('a stream cut before any finish_reason is one error', async () => {
