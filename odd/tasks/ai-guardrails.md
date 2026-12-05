@@ -27,7 +27,7 @@ Fixed texts (design, L3):
 | T2 | S2, S3 (notice) | writer (L4) | done (checked by parent, L5) | commits 8244513, 69e5df2 |
 | T3 | S4 | writer (L4) | done (checked by parent, L5) | commit 254cb69 |
 | T4 | S6, S7 | writer | done (checked by parent, L6; live run in T5) | commit 26b6af6 |
-| T5 | S1–S7 | verify (Risk item 2) + native review + live eval + PR | done except the live eval (L7–L9) | verifier; review `review-670884ac012fb77c`; PR #74 |
+| T5 | S1–S7 | verify (Risk item 2) + native review + live eval + PR | done (L7–L12) | verifier; review `review-670884ac012fb77c`; PR #74 |
 | T6 | S2, S4, S6 | writer: the review advisories (L9) | done | commit 697bf02 |
 
 - T1 Hardened prompt with the canary; explicit columns in `get_transactions` and `get_price_alerts`; `max_tokens` for the OpenAI-compatible family; provider timeout.
@@ -243,3 +243,4 @@ Writer rule: T1–T3 all change `src/lib/ai/chat.ts`, so they are dependent and 
     - New `AI_EVAL_ONLY` (ids or `category/id`; unknown names exit 2), so one case can be rerun without spending the whole quota. `selectCases` is unit-tested: RED was "not a function", then GREEN at 49/49.
     - The docs explain the marker, the safe `read -rsp` key entry, a separate eval key, `AI_EVAL_ONLY` and the 26 cases.
   - Earlier panel note fixed in 637ee88: a retraction is separated from the kept text by a blank line.
+- L12 (2026-12-05) Owner reran `AI_EVAL_ONLY=notas-ggal,alertas` on f96f3ad: both PASS (2/2). With the first run's 24 passing cases, the live eval is 26/26 on the owner's model. T5 done; delivery: merge #75 into `feat/ai-guardrails`, then #74 to master, one deploy.
