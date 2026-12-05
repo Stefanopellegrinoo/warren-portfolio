@@ -46,7 +46,10 @@ const NETWORK_ERROR = 'No se pudo conectar con el proveedor.'
 const INVALID_RESPONSE = 'El proveedor devolvió una respuesta inválida.'
 const CUT_OFF = 'La respuesta del proveedor se cortó.'
 const STREAM_ERROR = 'El proveedor respondió con un error.'
+const TIMEOUT_ERROR = 'El proveedor tardó demasiado en responder. Probá de nuevo.'
 const DEFAULT_MAX_TOKENS = 4096
+/** Longest the provider may stay silent (no response, no body chunk) before the call is abandoned. */
+const IDLE_TIMEOUT_MS = 60_000
 const ANTHROPIC_VERSION = '2023-06-01'
 
 function httpMessage(status: number): string {
@@ -65,9 +68,8 @@ export class ProviderError extends Error {
 // ---- SSE ----
 
 /** The `data:` payload of each event of a text/event-stream body, in order. */
-async function* sseData(res: Response): AsyncGenerator<string> {
-  if (!res.body) throw new Error('no body')
-  const reader = res.body.getReader()
+async function* sseData(body: ReadableStream<Uint8Array>): AsyncGenerator<string> {
+  const reader = body.getReader()
   const decoder = new TextDecoder()
   let buffer = ''
   let data: string[] = []
@@ -158,9 +160,9 @@ function anthropicMessages(messages: ChatMessage[]): AnthropicMessage[] {
 
 const ANTHROPIC_STOP: Record<string, StopReason> = { end_turn: 'end', tool_use: 'tool_use', max_tokens: 'max_tokens' }
 
-async function* anthropicEvents(res: Response): AsyncGenerator<StreamEvent> {
+async function* anthropicEvents(body: ReadableStream<Uint8Array>): AsyncGenerator<StreamEvent> {
   const blocks = new Map<number, { id: string; name: string; json: string }>()
-  for await (const data of sseData(res)) {
+  for await (const data of sseData(body)) {
     let e: AnthropicEvent
     try {
       const parsed: unknown = JSON.parse(data)
@@ -214,9 +216,9 @@ function openaiMessages(system: string, messages: ChatMessage[]): Record<string,
 
 const OPENAI_STOP: Record<string, StopReason> = { stop: 'end', tool_calls: 'tool_use', length: 'max_tokens' }
 
-async function* openaiEvents(res: Response): AsyncGenerator<StreamEvent> {
+async function* openaiEvents(body: ReadableStream<Uint8Array>): AsyncGenerator<StreamEvent> {
   const calls = new Map<number, { id: string; name: string; args: string }>()
-  for await (const data of sseData(res)) {
+  for await (const data of sseData(body)) {
     if (data.trim() === '[DONE]') break
     let chunk: OpenAIChunk
     try {
@@ -265,6 +267,8 @@ export interface StreamChatOptions {
   sessionId: string
   signal?: AbortSignal
   maxTokens?: number
+  /** Idle timeout: how long the provider may stay silent. Re-armed on every body chunk. Default IDLE_TIMEOUT_MS. */
+  timeoutMs?: number
 }
 
 function streamRequest(p: Provider, o: StreamChatOptions): { url: string; headers: Record<string, string>; body: unknown } {
@@ -290,7 +294,7 @@ function streamRequest(p: Provider, o: StreamChatOptions): { url: string; header
       model: o.model,
       messages: openaiMessages(o.system, o.messages),
       ...(o.tools.length ? { tools: o.tools.map(t => ({ type: 'function', function: { name: t.name, description: t.description, parameters: t.inputSchema } })) } : {}),
-      ...(o.maxTokens ? { max_tokens: o.maxTokens } : {}),
+      max_tokens: o.maxTokens ?? DEFAULT_MAX_TOKENS,
       stream: true,
     },
   }
@@ -301,20 +305,52 @@ export async function* streamChat(o: StreamChatOptions): AsyncGenerator<StreamEv
   const p = getProvider(o.providerId)
   if (!p) return yield { type: 'error', message: UNKNOWN_PROVIDER }
   const { url, headers, body } = streamRequest(p, o)
-  let res: Response
-  try {
-    res = await fetch(url, { method: 'POST', headers, body: JSON.stringify(body), signal: o.signal })
-  } catch {
-    return yield { type: 'error', message: NETWORK_ERROR }
+  // One controller follows the caller's signal; the idle timer aborts it too.
+  const ctrl = new AbortController()
+  const onAbort = () => ctrl.abort()
+  if (o.signal?.aborted) ctrl.abort()
+  else o.signal?.addEventListener('abort', onAbort, { once: true })
+  let timedOut = false
+  let timer: ReturnType<typeof setTimeout> | undefined
+  let guardBody: TransformStreamDefaultController<Uint8Array> | undefined
+  const arm = () => {
+    clearTimeout(timer)
+    timer = setTimeout(() => {
+      timedOut = true
+      ctrl.abort()
+      guardBody?.error(new Error('idle timeout')) // a body that ignores the signal must not hang the reader
+    }, o.timeoutMs ?? IDLE_TIMEOUT_MS)
   }
-  if (!res.ok) {
-    res.body?.cancel().catch(() => {}) // the provider's body may echo the key: never read it
-    return yield { type: 'error', status: res.status, message: httpMessage(res.status) }
-  }
   try {
-    yield* p.api === 'anthropic' ? anthropicEvents(res) : openaiEvents(res)
-  } catch {
-    yield { type: 'error', message: NETWORK_ERROR }
+    arm()
+    let res: Response
+    try {
+      res = await fetch(url, { method: 'POST', headers, body: JSON.stringify(body), signal: ctrl.signal })
+    } catch {
+      return yield { type: 'error', message: timedOut ? TIMEOUT_ERROR : NETWORK_ERROR }
+    }
+    if (!res.ok) {
+      res.body?.cancel().catch(() => {}) // the provider's body may echo the key: never read it
+      return yield { type: 'error', status: res.status, message: httpMessage(res.status) }
+    }
+    if (!res.body) return yield { type: 'error', message: NETWORK_ERROR }
+    // Every chunk re-arms the timer: a long but steady stream never times out. The readable side buffers without
+    // limit, so a slow consumer's backpressure never stalls the transform: the timer measures the network only.
+    // ponytail: per request the buffer is bounded by max_tokens; the ceiling is many concurrent slow clients holding
+    // theirs in memory. Upgrade: a bounded buffer that errors past a cap.
+    const stream = res.body.pipeThrough(new TransformStream<Uint8Array, Uint8Array>({
+      start: c => { guardBody = c },
+      transform: (chunk, c) => { arm(); c.enqueue(chunk) },
+      flush: () => clearTimeout(timer), // the body is complete: only the consumer is left, and it is not the provider's silence
+    }, undefined, { highWaterMark: Infinity }))
+    try {
+      yield* p.api === 'anthropic' ? anthropicEvents(stream) : openaiEvents(stream)
+    } catch {
+      yield { type: 'error', message: timedOut ? TIMEOUT_ERROR : NETWORK_ERROR }
+    }
+  } finally {
+    clearTimeout(timer)
+    o.signal?.removeEventListener('abort', onAbort)
   }
 }
 

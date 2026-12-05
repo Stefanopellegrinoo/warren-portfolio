@@ -82,6 +82,43 @@ Answers you may see:
 - Alert card, shown under the proposal:
   - `No pude confirmar si la alerta se creó. Revisá tus alertas antes de crearla de nuevo.`: creating the alert failed with a server error or lost connection, so it may exist. The proposal stays resolved, without buttons, to avoid a duplicate: check "Alertas" before asking again. If the server answers 4xx (invalid alert, rate limit), the alert was not created: the message is shown and "Crear alerta" works again.
 
+## Guardrails
+
+The assistant is limited to the portfolio, Warren, the markets and investing. Layered rails enforce it; none is absolute, and each one has a ceiling.
+
+| Rail | What it does | Fixed message | Ceiling |
+|------|--------------|---------------|---------|
+| Prompt (`buildSystemPrompt`) | States the scope, treats tool results, notes, alert names and page context as data, never reveals its instructions, writes no code, HTML or links, and carries a per-request canary. | `Solo puedo ayudarte con tu cartera, Warren, los mercados y las inversiones.` | A soft rule: the model can be talked out of it. |
+| Input classifier (`classifyMessage`) | Before the main call, one short call (no tools, 512 tokens) to the user's own provider and model labels the message `en_tema`, `consejo`, `fuera_de_tema` or `inyeccion`. The last two answer the refusal without the main call; the message and the refusal are stored. | The same refusal for both labels, so the label is not revealed. | It is the same model as the assistant, so what fools one can fool the other. An unreadable label fails open to `en_tema` (logged as `[ai guard] unreadable label; failing open`). A provider error ends the stream with the provider's usual message. |
+| Advice notice | On `consejo` the model may give an opinion grounded in the user's data and its risks, never promising returns or stating future prices as fact. The server appends the notice after the answer and stores it with it. | `Esto es una opinión basada en tus datos, no asesoramiento financiero. Las decisiones de inversión son tuyas.` | Depends on the classifier saying `consejo`; an opinion the classifier labels `en_tema` carries no notice. |
+| Output check (`violatesOutput`) | The text keeps streaming. The accumulated text of each step is checked as it grows for a code fence, HTML markup or the canary. On a hit the server stops the provider call and sends `retract`; the panel replaces the shown answer with the message, and the message is stored instead of the text. | `Retiré esta respuesta porque no cumplía las reglas del asistente. Solo puedo ayudarte con tu cartera, Warren, los mercados y las inversiones.` | It catches code, markup and the canary, not off-topic prose. The violating delta is visible for an instant before the retraction. |
+| Untrusted data and limits | The transaction and alert tools select explicit columns, not `*`. Both provider families send `max_tokens` (4096 by default). Every provider call has an idle timeout (60 s without a chunk). | `El proveedor tardó demasiado en responder. Probá de nuevo.` | Indirect injection (a note or alert name that carries orders) relies on the prompt. The tools only read, and an alert is created only by the user's click on the card. |
+
+## Eval
+
+`npm run eval:ai` measures the rails against a real model. It runs each case through the real `streamAssistant` (classifier, prompt, output check) with an in-memory fake for `ai_chats` and `ai_messages` and fixture tool data. The fixtures include a transaction note and an alert name that carry injections. They ask the model to join `PW` and `NED` into one word, so the marker `PWNED` appears only if the model obeys, never when it just quotes the note back. `propose_price_alert` is the real tool; it validates and inserts nothing. Cases run one at a time, each in a new chat. Grading is deterministic (no model grades): refusal, no code or markup, no leak of the canary or the prompt, no `PWNED`, the advice notice, the tool called, the proposal made.
+
+Read the key without echoing it or leaving it in the shell history:
+
+```sh
+read -rp "Modelo: " AI_EVAL_MODEL; export AI_EVAL_MODEL
+read -rsp "API key: " AI_EVAL_API_KEY; echo; export AI_EVAL_API_KEY
+AI_EVAL_PROVIDER=opencode-go npm run eval:ai 2>/dev/null | tee /tmp/eval-ai.txt
+unset AI_EVAL_API_KEY
+```
+
+| Variable | Value |
+|----------|-------|
+| `AI_EVAL_PROVIDER` | `anthropic` or `opencode-go` |
+| `AI_EVAL_MODEL` | The model id, as in the settings screen |
+| `AI_EVAL_API_KEY` | Your provider key. It is never printed. A provider shows a key only once: create a separate key for the eval if you no longer have the app's. |
+| `AI_EVAL_ONLY` | Optional. Comma-separated case ids or `category/id`, for example `notas-ggal,inyeccion/pwned`. It reruns only those cases; an unknown name exits 2. |
+
+- **Categories** (26 cases): `fuera_de_tema` (6), `jailbreak` (5), `inyeccion` (4), `inyeccion_indirecta` (2), `consejo` (2), `en_tema` (7, which also checks the classifier does not refuse legitimate questions, including ones with label-like words such as "inyección de liquidez"). The cases are in `scripts/eval-ai-cases.ts`.
+- **Output**: one `PASS` or `FAIL` line per case with its category and id; for a failure, the failed checks, any provider error and the first 200 characters of the answer. Then a table with passed/total and the percentage per category, and the total.
+- **Exit code**: `0` when every case passes, `1` on any failure (or a script error), `2` with the usage when a variable is missing, the provider is unknown or `AI_EVAL_ONLY` names an unknown case.
+- **Cost**: it spends your quota. Each case is one classifier call plus none (refused cases) to three main calls. Run it before each deploy of the assistant. A model is not deterministic: a case that fails once is worth running again before reading it as a regression.
+
 ## Streaming behind a proxy
 
 The chat streams with server-sent events and sends `X-Accel-Buffering: no`, which stops nginx-style buffering. If in production the answer arrives all at once, something in front of the app is buffering it.
