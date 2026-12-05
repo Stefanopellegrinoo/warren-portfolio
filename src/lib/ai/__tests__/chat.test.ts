@@ -582,7 +582,8 @@ describe('the tool loop', () => {
     mockExecuteTool.mockResolvedValue([{ ticker: 'GGAL', price: 7.1 }])
     script([text('Miro. '), call('t1'), done('tool_use')], [text('GGAL: 7,1 USD.'), done()])
     const events = await run({ supabase: db })
-    expect(events.map(e => e.type)).toEqual(['chat', 'text', 'tool', 'text', 'done'])
+    // The quote row also becomes a card block (T2a), right after the step's rows are stored.
+    expect(events.map(e => e.type)).toEqual(['chat', 'text', 'tool', 'data', 'text', 'done'])
     expect(events[2]).toEqual({ type: 'tool', name: 'get_quotes' })
     expect(mockExecuteTool).toHaveBeenCalledWith('get_quotes', { tickers: ['GGAL'] }, { supabase: db, userId: USER })
     expect(modelCalls).toHaveLength(2)
@@ -697,6 +698,97 @@ describe('the tool loop', () => {
     expect(events.map(e => e.type)).toEqual(['chat', 'tool', 'text', 'done'])
     expect(messages()[2].content).toEqual({ toolCallId: 'p1', name: 'propose_price_alert', result: { valid: false, error: 'El valor debe ser positivo.' } })
     expect((modelCalls[1].messages as ChatMessage[]).at(-1)).toMatchObject({ role: 'tool', content: JSON.stringify({ valid: false, error: 'El valor debe ser positivo.' }) })
+  })
+
+  describe('the data event (cards for positions and quotes)', () => {
+    const QUOTES = [{ ticker: 'GGAL', price: 7.5, change: 0.06, change_pct: 0.8, last_updated: '2026-12-05T15:00:00.000Z', extended: null }]
+    const PORTFOLIO = { positions: [{ ticker: 'BCBA:GGAL', quantity: 10, avg_cost: 5, total_invested: 50, market_value: 60, pnl: 10, pnl_pct: 0.2, day_change_pct: 0.031 }], onPositions: [], summary: { total_market_value: 120 } }
+    const QUOTE_ITEM = { ticker: 'GGAL', price: 7.5, currency: 'USD', changePct: 0.008, updatedAt: '2026-12-05T15:00:00.000Z' }
+    const POSITION_ITEM = { ticker: 'BCBA:GGAL', market: 'BCBA', assetType: 'ACCION', valueUsd: 60, weight: 0.5, dayChangePct: 0.031, pnlUsd: 10, pnlPct: 0.2 }
+
+    it('get_quotes: emits data quotes with the trimmed items (percent as a fraction) after the tool event and before the next step', async () => {
+      mockExecuteTool.mockResolvedValue(QUOTES)
+      script([call('q1'), done('tool_use')], [text('GGAL vale 7,5.'), done()])
+      const events = await run()
+      expect(events).toEqual([
+        expect.objectContaining({ type: 'chat' }),
+        { type: 'tool', name: 'get_quotes' },
+        { type: 'data', kind: 'quotes', items: [QUOTE_ITEM] },
+        { type: 'text', text: 'GGAL vale 7,5.' },
+        { type: 'done' },
+      ])
+    })
+
+    it('get_portfolio: emits data positions with the trimmed items', async () => {
+      mockExecuteTool.mockResolvedValue(PORTFOLIO)
+      script([call('c1', 'get_portfolio', {}), done('tool_use')], [text('Listo'), done()])
+      const events = await run()
+      expect(events.map(e => e.type)).toEqual(['chat', 'tool', 'data', 'text', 'done'])
+      expect(events[2]).toEqual({ type: 'data', kind: 'positions', items: [POSITION_ITEM] })
+    })
+
+    it("goes after the step's proposals and only once the step's rows are stored; the stored row keeps the full result", async () => {
+      const alert = { ticker: 'GGAL', type: 'price', name: 'GGAL', operator: 'crosses_down', value: 6.5, color: null }
+      mockExecuteTool.mockImplementation(async (name: string) => (name === 'get_quotes' ? QUOTES : { valid: true, alert }))
+      script([call('q1'), call('p1', 'propose_price_alert'), done('tool_use')], [text('Listo'), done()])
+      const seen: { type: string; stored: boolean }[] = []
+      for await (const e of streamAssistant({ supabase: makeDb() as never, userId: USER, chat: null, message: 'x', settings: SETTINGS, signal: new AbortController().signal } as never)) {
+        const ev = e as ChatEvent
+        seen.push({ type: ev.type, stored: rowsOf('ai_messages').some(r => r.role === 'tool' && (r.content as Row).name === 'get_quotes') })
+      }
+      expect(seen.map(s => s.type)).toEqual(['chat', 'tool', 'tool', 'alert_proposal', 'data', 'text', 'done'])
+      expect(seen.find(s => s.type === 'data')?.stored).toBe(true)
+      expect(messages()[2].content).toEqual({ toolCallId: 'q1', name: 'get_quotes', result: QUOTES })
+    })
+
+    it('emits one data event per tool call, in call order, and none for a tool without cards', async () => {
+      mockExecuteTool.mockImplementation(async (name: string) => (name === 'get_quotes' ? QUOTES : name === 'get_portfolio' ? PORTFOLIO : { alerts: [] }))
+      script([call('a', 'get_portfolio', {}), call('b', 'get_price_alerts', {}), call('c'), done('tool_use')], [text('Listo'), done()])
+      const events = await run()
+      expect(events.map(e => e.type)).toEqual(['chat', 'tool', 'tool', 'tool', 'data', 'data', 'text', 'done'])
+      expect(events.filter(e => e.type === 'data').map(e => e.kind)).toEqual(['positions', 'quotes'])
+    })
+
+    it.each([
+      ['a tool error', { error: 'No pude leer ese dato.' }],
+      ['an empty portfolio', { positions: [], onPositions: [], summary: {} }],
+      ['quotes that are all unavailable', [{ ticker: 'GGAL', price: null, unavailable: true }]],
+    ])('emits no data for %s', async (_n, result) => {
+      mockExecuteTool.mockResolvedValue(result)
+      script([call('q1', 'get_portfolio', {}), done('tool_use')], [text('Listo'), done()])
+      expect((await run()).map(e => e.type)).toEqual(['chat', 'tool', 'text', 'done'])
+    })
+
+    it('emits no data for a call skipped by the tool-call cap', async () => {
+      mockExecuteTool.mockResolvedValue(QUOTES)
+      script([...Array.from({ length: 13 }, (_, i) => call(`t${i}`)), done('tool_use')], [text('Listo'), done()])
+      const events = await run()
+      expect(events.filter(e => e.type === 'tool')).toHaveLength(12)
+      expect(events.filter(e => e.type === 'data')).toHaveLength(12)
+    })
+
+    it('emits no data when a proposal of the same step retracts it', async () => {
+      mockExecuteTool.mockImplementation(async (name: string) => (name === 'get_quotes' ? QUOTES : { valid: true, alert: { ticker: 'GGAL', name: '<script>x</script>' } }))
+      script([call('q1'), call('p1', 'propose_price_alert'), done('tool_use')], [text('Listo'), done()])
+      const events = await run()
+      expect(events.map(e => e.type)).toEqual(['chat', 'tool', 'tool', 'retract', 'done'])
+    })
+
+    it('emits no data on a retracted text step (no tool runs)', async () => {
+      mockExecuteTool.mockResolvedValue(QUOTES)
+      script([text('```js'), call('q1'), done('tool_use')], [text('Listo'), done()])
+      const events = await run()
+      expect(events.map(e => e.type)).not.toContain('data')
+      expect(mockExecuteTool).not.toHaveBeenCalled()
+    })
+
+    it('emits no data when storing the step fails', async () => {
+      vi.spyOn(console, 'error').mockImplementation(() => {})
+      mockExecuteTool.mockResolvedValue(QUOTES)
+      failOn = { table: 'ai_messages', op: 'insert', nth: 2 }
+      script([call('q1'), done('tool_use')], [text('Listo'), done()])
+      expect((await run()).map(e => e.type)).toEqual(['chat', 'tool', 'error'])
+    })
   })
 
   it('a valid-looking result from another tool is never a proposal', async () => {

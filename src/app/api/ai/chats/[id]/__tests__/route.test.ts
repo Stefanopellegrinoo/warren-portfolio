@@ -137,6 +137,86 @@ describe('GET /api/ai/chats/[id]', () => {
     expect(messages.map((m: Row) => m.id)).toEqual(['m1', 'm4'])
   })
 
+  describe('data blocks (cards for positions and quotes)', () => {
+    const QUOTES = [{ ticker: 'GGAL', price: 7.5, change: 0.06, change_pct: 0.8, last_updated: '2026-12-05T15:00:00.000Z', extended: null }]
+    const QUOTE_ITEM = { ticker: 'GGAL', price: 7.5, currency: 'USD', changePct: 0.008, updatedAt: '2026-12-05T15:00:00.000Z' }
+    const PORTFOLIO = { positions: [{ id: 'x', ticker: 'BCBA:GGAL', market_value: 60, pnl: 10, pnl_pct: 0.2, day_change_pct: 0.031 }], onPositions: [], summary: { total_market_value: 120 } }
+    const POSITION_ITEM = { ticker: 'BCBA:GGAL', market: 'BCBA', assetType: 'ACCION', valueUsd: 60, weight: 0.5, dayChangePct: 0.031, pnlUsd: 10, pnlPct: 0.2 }
+    const get = async () => (await (await GET(new Request('http://localhost'), params(ID))).json()).messages
+
+    it('folds the tool rows of get_quotes and get_portfolio into the assistant message that called them, as data in call order; the raw result never leaves', async () => {
+      tables.ai_messages.push(
+        msg(1, 'assistant', { text: 'Así viene.', toolCalls: [{ id: 'a', name: 'get_portfolio', input: {} }, { id: 'b', name: 'get_quotes', input: {} }] }),
+        msg(2, 'tool', { toolCallId: 'a', name: 'get_portfolio', result: PORTFOLIO }),
+        msg(3, 'tool', { toolCallId: 'b', name: 'get_quotes', result: QUOTES }),
+      )
+      const res = await GET(new Request('http://localhost'), params(ID))
+      const body = await res.text()
+      expect(JSON.parse(body).messages).toEqual([
+        { id: 'm1', role: 'assistant', text: 'Así viene.', data: [{ kind: 'positions', items: [POSITION_ITEM] }, { kind: 'quotes', items: [QUOTE_ITEM] }] },
+      ])
+      expect(body).not.toContain('user_id')
+      expect(body).not.toContain('total_market_value')
+    })
+
+    it('keeps an assistant message that has only data (no text, no proposal) and has no data key when there is none', async () => {
+      tables.ai_messages.push(
+        msg(1, 'assistant', { text: '', toolCalls: [{ id: 'b', name: 'get_quotes', input: {} }] }),
+        msg(2, 'tool', { toolCallId: 'b', name: 'get_quotes', result: QUOTES }),
+        msg(3, 'assistant', { text: 'Ok' }),
+      )
+      const messages = await get()
+      expect(messages).toEqual([{ id: 'm1', role: 'assistant', text: '', data: [{ kind: 'quotes', items: [QUOTE_ITEM] }] }, { id: 'm3', role: 'assistant', text: 'Ok' }])
+      expect(messages[1]).not.toHaveProperty('data')
+    })
+
+    it('puts data and proposals side by side on the same message', async () => {
+      tables.ai_messages.push(
+        msg(1, 'assistant', { text: 'Armo la alerta.', toolCalls: [{ id: 'b', name: 'get_quotes', input: {} }, { id: 'p1', name: 'propose_price_alert', input: {} }] }),
+        msg(2, 'tool', { toolCallId: 'b', name: 'get_quotes', result: QUOTES }),
+        msg(3, 'tool', { toolCallId: 'p1', name: 'propose_price_alert', result: { valid: true, alert: ALERT }, proposal: { status: 'pending' } }),
+      )
+      expect(await get()).toEqual([{ id: 'm1', role: 'assistant', text: 'Armo la alerta.', data: [{ kind: 'quotes', items: [QUOTE_ITEM] }], proposals: [{ proposalId: 'm3', alert: ALERT, status: 'pending' }] }])
+    })
+
+    it('pairs a repeated provider tool-call id with the latest assistant message that made the call', async () => {
+      tables.ai_messages.push(
+        msg(1, 'assistant', { text: 'Una', toolCalls: [{ id: 'call_0', name: 'get_quotes', input: {} }] }),
+        msg(2, 'tool', { toolCallId: 'call_0', name: 'get_quotes', result: QUOTES }),
+        msg(3, 'assistant', { text: 'Otra', toolCalls: [{ id: 'call_0', name: 'get_quotes', input: {} }] }),
+        msg(4, 'tool', { toolCallId: 'call_0', name: 'get_quotes', result: [{ ticker: 'AAPL', price: 200, change_pct: -1 }] }),
+      )
+      const messages = await get()
+      expect(messages.map((m: Row) => (m.data as { items: { ticker: string }[] }[])[0].items[0].ticker)).toEqual(['GGAL', 'AAPL'])
+    })
+
+    it.each([
+      ['an error result', { error: 'No pude leer ese dato.' }],
+      ['an empty list', []],
+      ['a legacy row with no result', undefined],
+      ['an unrelated blob', { secret: 'PORTFOLIO-BLOB' }],
+    ])('skips a tool row with %s without errors', async (_n, result) => {
+      tables.ai_messages.push(
+        msg(1, 'assistant', { text: 'x', toolCalls: [{ id: 'b', name: 'get_quotes', input: {} }, { id: 'c', name: 'get_portfolio', input: {} }] }),
+        msg(2, 'tool', { toolCallId: 'b', name: 'get_quotes', result }),
+        msg(3, 'tool', { toolCallId: 'c', name: 'get_portfolio', result }),
+      )
+      const res = await GET(new Request('http://localhost'), params(ID))
+      expect(res.status).toBe(200)
+      expect((await res.json()).messages).toEqual([{ id: 'm1', role: 'assistant', text: 'x' }])
+    })
+
+    it('ignores data tool rows with no matching call, with no name, or from another tool', async () => {
+      tables.ai_messages.push(
+        msg(1, 'assistant', { text: 'x', toolCalls: [{ id: 'b', name: 'get_transactions', input: {} }] }),
+        msg(2, 'tool', { toolCallId: 'zz', name: 'get_quotes', result: QUOTES }),
+        msg(3, 'tool', { toolCallId: 'b', result: QUOTES }),
+        msg(4, 'tool', { toolCallId: 'b', name: 'get_transactions', result: QUOTES }),
+      )
+      expect(await get()).toEqual([{ id: 'm1', role: 'assistant', text: 'x' }])
+    })
+  })
+
   it('tolerates malformed rows: unreadable ones are dropped rather than shown as empty bubbles', async () => {
     tables.ai_messages.push(msg(1, 'user', null), msg(2, 'assistant', { text: 5 }), msg(3, 'tool', { toolCallId: 'zz', proposal: { status: 'pending' } }), msg(4, 'system', { text: 'x' }))
     const res = await GET(new Request('http://localhost'), params(ID))

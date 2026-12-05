@@ -3,6 +3,7 @@
 import { NextResponse } from 'next/server'
 import { isAuthFailure } from '@/lib/api-auth'
 import { serverError } from '@/lib/api/errors'
+import { toDataBlock, type DataBlock } from '@/lib/ai/data-block'
 import { CHAT_NOT_FOUND, isUuid, jsonError, signedIn } from '../shared'
 
 export const dynamic = 'force-dynamic'
@@ -20,6 +21,8 @@ interface View {
   role: 'user' | 'assistant'
   text: string
   proposals?: Proposal[]
+  /** The cards of the read tools the message called, as the stream's `data` events carried them. */
+  data?: DataBlock[]
 }
 type Stored = { id: string; role: string; content: unknown }
 
@@ -28,9 +31,9 @@ const text = (v: unknown) => (typeof v === 'string' ? v : '')
 const STATUSES = ['pending', 'created', 'cancelled']
 
 /**
- * Stored rows (oldest first) as the messages the panel shows. A tool row only matters as a proposal: it is
- * folded into the assistant message whose toolCalls hold its call id. An assistant turn that only called read
- * tools (no text, no proposal) is dropped: it would be an empty bubble.
+ * Stored rows (oldest first) as the messages the panel shows. A tool row only matters as a proposal or as a data
+ * block (get_portfolio, get_quotes): it is folded into the assistant message whose toolCalls hold its call id.
+ * An assistant turn that only called other read tools (no text, no proposal, no data) is dropped: it would be an empty bubble.
  */
 function fold(rows: Stored[]): View[] {
   const out: View[] = []
@@ -45,12 +48,14 @@ function fold(rows: Stored[]): View[] {
     } else if (role === 'tool') {
       const status = obj(c.proposal).status
       const view = typeof c.toolCallId === 'string' ? owner.get(c.toolCallId) : undefined
+      const block = view && typeof c.name === 'string' ? toDataBlock(c.name, c.result) : null
+      if (view && block) (view.data ??= []).push(block)
       if (view && typeof status === 'string' && STATUSES.includes(status)) {
         ;(view.proposals ??= []).push({ proposalId: id, alert: obj(c.result).alert, status: status as Proposal['status'] })
       }
     }
   }
-  return out.filter(m => m.text || m.proposals)
+  return out.filter(m => m.text || m.proposals || m.data)
 }
 
 export async function GET(_req: Request, { params }: { params: { id: string } }) {

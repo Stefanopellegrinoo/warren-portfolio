@@ -5,6 +5,7 @@ import { GENERIC_ERROR } from '@/lib/api/errors'
 import { argentinaDate } from '@/lib/utils'
 import { decryptApiKey } from './crypto'
 import { ADVICE_NOTICE, classifyMessage, REFUSAL, RETRACTION, violatesOutput, type GuardLabel } from './guard'
+import { toDataBlock, type DataBlock } from './data-block'
 import { streamChat } from './providers'
 import { AI_TOOLS, executeTool } from './tools'
 import type { ChatMessage, ToolCall } from './types'
@@ -33,6 +34,8 @@ export type ChatEvent =
   | { type: 'text'; text: string }
   | { type: 'tool'; name: string }
   | { type: 'alert_proposal'; proposalId: string; alert: unknown }
+  /** Cards for what a read tool returned (data-block.ts): from the tool, not the model, so the output rail does not apply. */
+  | ({ type: 'data' } & DataBlock)
   /** The answer shown so far broke the output rules: the panel replaces it with `message`. */
   | { type: 'retract'; message: string }
   | { type: 'done' }
@@ -297,6 +300,7 @@ export async function* streamAssistant(o: StreamAssistantOptions): AsyncGenerato
       messages.push({ role: 'assistant', content: text, toolCalls: calls })
       const rows: { id?: string; role: 'assistant' | 'tool'; content: unknown }[] = [{ role: 'assistant', content: { text, toolCalls: calls } }]
       const proposals: ChatEvent[] = [] // emitted once the rows are stored: a click must find its row
+      const blocks: ChatEvent[] = [] // the cards, after the proposals
 
       for (const c of calls) {
         const skip = executed >= MAX_TOOL_CALLS
@@ -310,6 +314,8 @@ export async function* streamAssistant(o: StreamAssistantOptions): AsyncGenerato
         // The proposal id is the row id, not the provider's tool-call id: some providers repeat those across turns.
         const id = randomUUID()
         if (proposal) proposals.push({ type: 'alert_proposal', proposalId: id, alert: r.alert })
+        const block = skip ? null : toDataBlock(c.name, result)
+        if (block) blocks.push({ type: 'data', ...block })
         messages.push({ role: 'tool', toolCallId: c.id, name: c.name, content: JSON.stringify(result) })
         rows.push({ id, role: 'tool', content: { toolCallId: c.id, name: c.name, result, ...(proposal ? { proposal: { status: 'pending' } } : {}) } })
       }
@@ -321,6 +327,7 @@ export async function* streamAssistant(o: StreamAssistantOptions): AsyncGenerato
       }
       await insert(rows)
       yield* proposals
+      yield* blocks
       await touch()
     }
     yield { type: 'error', message: STEP_LIMIT }
