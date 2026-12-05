@@ -298,19 +298,19 @@ export default function AppShell({ children, pathnameForTest, iconMenu: asked = 
             aria-controls="assistant-panel"
             aria-expanded={assistantOpen}
             aria-keyshortcuts="Control+J"
-            aria-label={mini ? assistantLabel : undefined}
+            aria-label={assistantLabel}
             data-tip={mini ? 'Preguntar al asistente · Ctrl J' : undefined}
             className={cn('relative flex min-h-9 w-full items-center gap-2 rounded-md px-2 text-ink-2 hover:bg-hover hover:text-ink max-[819px]:min-h-11', assistantOpen && 'text-ink', iconMenu && iconOnly)}
           >
             <Sparkles className="h-4 w-4 flex-none" strokeWidth={1.5} aria-hidden="true" />
-            {iconMenu ? <span className={iconHidden}>Preguntar al asistente</span> : 'Preguntar al asistente'}
+            {iconMenu ? <span className={iconHidden}>Asistente</span> : 'Asistente'}
             {streaming && (
               <>
                 <span data-streaming aria-hidden="true" className={cn('h-2 w-2 flex-none rounded-full bg-accent', iconMenu && 'min-[820px]:[[data-menu=icons]_&]:absolute min-[820px]:[[data-menu=icons]_&]:right-2 min-[820px]:[[data-menu=icons]_&]:top-2')} />
                 <span className="sr-only"> (respondiendo)</span>
               </>
             )}
-            <kbd className={cn('ml-auto rounded border border-line bg-canvas px-1.5 py-0.5 font-mono text-xs text-ink-3 max-[819px]:hidden', iconMenu && iconHidden)}>Ctrl J</kbd>
+            <kbd className={cn('ml-auto whitespace-nowrap rounded border border-line bg-canvas px-1.5 py-0.5 font-mono text-xs text-ink-3 max-[819px]:hidden', iconMenu && iconHidden)}>Ctrl J</kbd>
           </button>
           <ThemeSwitch compact={iconMenu} />
           <button

@@ -288,7 +288,7 @@ export default function AssistantSettingsPage() {
               <span className="text-[13px] text-ink-3">
                 {saved ? (dirty ? 'Cambios sin guardar' : 'Sin cambios pendientes') : 'Todavía no guardaste la configuración'}
               </span>
-              <span className="flex flex-wrap items-center gap-2">
+              <span className="flex flex-wrap items-center gap-2 max-[819px]:w-full max-[819px]:flex-col-reverse max-[819px]:items-stretch">
                 {saved && (
                   <InlineConfirm question="¿Borrar la configuración y la API key?" confirmLabel="Sí, borrar" onConfirm={remove} busy={busy}>
                     Borrar configuración

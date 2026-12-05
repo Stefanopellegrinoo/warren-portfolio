@@ -108,11 +108,12 @@ function useSheet() {
   )
 }
 
+/** `column`: the empty state's stacked list; otherwise one row that scrolls sideways, so the follow-ups never take the conversation's room. */
 function Chips({ items, onPick, column = false }: { items: string[]; onPick: (text: string) => void; column?: boolean }) {
   return (
-    <div role="group" aria-label="Sugerencias" className={cn('flex gap-2', column ? 'flex-col items-start' : 'flex-wrap')}>
+    <div role="group" aria-label="Sugerencias" className={cn('flex gap-2', column ? 'flex-col items-start' : '-mx-1 overflow-x-auto px-1 py-1')}>
       {items.map(s => (
-        <button key={s} type="button" onClick={() => onPick(s)} className="inline-flex min-h-8 items-center gap-1.5 rounded-full border border-line-strong bg-surface px-3 py-1 text-left text-[13px] text-ink hover:bg-hover max-[819px]:min-h-11">
+        <button key={s} type="button" onClick={() => onPick(s)} className={cn('inline-flex min-h-8 items-center gap-1.5 rounded-full border border-line-strong bg-surface px-3 py-1 text-left text-[13px] text-ink hover:bg-hover max-[819px]:min-h-11', !column && 'flex-none whitespace-nowrap')}>
           <Sparkles className="h-3.5 w-3.5 flex-none text-accent-ink" strokeWidth={1.5} aria-hidden="true" />{s}
         </button>
       ))}
@@ -175,9 +176,10 @@ export default function AssistantPanel({ open, onClose, pathname }: { open: bool
     ;(box && !box.disabled ? box : closeBtn.current)?.focus()
   }, [open, phase, view])
 
+  // Also when the answer ends: the follow-up suggestions appear under it and shrink the conversation.
   useEffect(() => {
     if (log.current) log.current.scrollTop = log.current.scrollHeight
-  }, [messages])
+  }, [messages, sending])
 
   // The box grows with what is typed, up to six lines.
   useEffect(() => {
@@ -343,13 +345,13 @@ export default function AssistantPanel({ open, onClose, pathname }: { open: bool
             <Square className="h-3.5 w-3.5" strokeWidth={1.5} aria-hidden="true" />Detener
           </button>
         ) : (
-          <button type="button" aria-label="Enviar" onClick={() => send()} disabled={disabled || !text.trim()} className="grid h-9 w-9 flex-none place-items-center rounded-md bg-primary text-primary-on hover:bg-primary-hover disabled:cursor-not-allowed disabled:opacity-50 max-[819px]:h-11 max-[819px]:w-11">
+          <button type="button" aria-label="Enviar" onClick={() => { send(); input.current?.focus() }} disabled={disabled || !text.trim()} className="grid h-9 w-9 flex-none place-items-center rounded-md bg-primary text-primary-on hover:bg-primary-hover disabled:cursor-not-allowed disabled:opacity-50 max-[819px]:h-11 max-[819px]:w-11">
             <ArrowUp className="h-4 w-4" strokeWidth={1.5} aria-hidden="true" />
           </button>
         )}
       </div>
       {!disabled && (
-        <div className="mt-1.5 flex justify-between gap-2 text-xs text-ink-3">
+        <div className="mt-1.5 flex flex-wrap justify-between gap-x-3 text-xs text-ink-3">
           <span className="max-[819px]:hidden">Enter envía · Shift+Enter nueva línea</span>
           {near && <span id="assistant-count" className="tabular-nums">{text.length}/{MAX_CHARS}</span>}
           <span className="ml-auto text-right">Respuestas de IA: verificá los datos clave</span>
@@ -430,7 +432,7 @@ export default function AssistantPanel({ open, onClose, pathname }: { open: bool
           {phase === 'error' && <div className="p-4"><ErrorNotice onRetry={load}>No se pudo cargar el asistente.</ErrorNotice></div>}
           {phase === 'setup' && (
             <>
-              <div className="grid min-h-0 flex-1 content-start justify-items-start gap-2 overflow-y-auto p-4 pt-6 text-sm">
+              <div className="grid min-h-0 flex-1 grid-cols-[minmax(0,1fr)] content-start justify-items-start gap-2 overflow-y-auto p-4 pt-6 text-sm">
                 <span className="grid h-10 w-10 place-items-center rounded-full bg-accent-soft text-accent-ink">
                   <KeyRound className="h-5 w-5" strokeWidth={1.5} aria-hidden="true" />
                 </span>
@@ -474,7 +476,7 @@ export default function AssistantPanel({ open, onClose, pathname }: { open: bool
               <div ref={log} role="log" aria-label="Conversación" aria-live="off" className="min-h-0 flex-1 overflow-y-auto p-4 text-sm">
                 <div role="status" aria-live="polite" className="sr-only">{status}</div>
                 {messages.length === 0 && (
-                  <div className="grid justify-items-start gap-2">
+                  <div className="grid grid-cols-[minmax(0,1fr)] justify-items-start gap-2">
                     <Mark size="lg" />
                     <h3 className="text-base font-semibold">Preguntale a Warren</h3>
                     <p className="text-ink-2">Leo tu cartera y las cotizaciones. Solo lectura: no opero por vos, y las alertas se crean cuando vos confirmás.</p>
@@ -483,7 +485,7 @@ export default function AssistantPanel({ open, onClose, pathname }: { open: bool
                     {heroChats.length > 0 && (
                       <>
                         <h3 className={cn(sectionLabel, 'mt-3')}>Chats anteriores</h3>
-                        <div className="grid w-full gap-0.5">
+                        <div className="grid w-full grid-cols-[minmax(0,1fr)] gap-0.5">
                           {heroChats.map(c => (
                             <button key={c.id} type="button" aria-label={c.title} onClick={() => openChat(c.id)} className="-mx-2 flex min-h-9 items-center justify-between gap-2 rounded-md px-2 text-left text-ink hover:bg-hover max-[819px]:min-h-11">
                               <span className="min-w-0 truncate">{c.title}</span>
@@ -495,7 +497,7 @@ export default function AssistantPanel({ open, onClose, pathname }: { open: bool
                     )}
                   </div>
                 )}
-                <div className="grid gap-4">
+                <div className="grid grid-cols-[minmax(0,1fr)] gap-4">
                   {messages.map(m => m.role === 'user' ? (
                     <div key={m.id} data-role="user" className="grid justify-items-end">
                       <p className="max-w-[88%] whitespace-pre-wrap break-words rounded-lg rounded-br-sm border border-line bg-surface-2 px-3 py-2 text-ink">{m.text}</p>
@@ -504,7 +506,7 @@ export default function AssistantPanel({ open, onClose, pathname }: { open: bool
                 </div>
               </div>
 
-              <div className="grid flex-none gap-2.5 border-t border-line bg-canvas px-4 pb-[calc(0.75rem+env(safe-area-inset-bottom))] pt-2.5">
+              <div className="grid flex-none grid-cols-[minmax(0,1fr)] gap-2.5 border-t border-line bg-canvas px-4 pb-[calc(0.75rem+env(safe-area-inset-bottom))] pt-2.5">
                 {notice && (
                   <div role="alert" className="flex flex-wrap items-center gap-x-3 rounded-md bg-danger-soft px-3 py-2 text-[13px] text-danger">
                     <span>{notice.text}</span>

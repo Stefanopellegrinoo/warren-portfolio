@@ -126,6 +126,28 @@ describe('AssistantPanel: accessibility', () => {
     expect(document.activeElement).toBe(input())
   })
 
+  it('gives the focus back to the message box after sending with the button (the button turns into Detener)', async () => {
+    const { input, type, button, click } = await mount(ready(url => (url === '/api/ai/chat' ? new Response(sse({ type: 'done' })) : json({}))))
+    await type('hola')
+    await act(async () => { button('Enviar')!.focus() })
+    expect(document.activeElement).toBe(button('Enviar'))
+    await click('Enviar')
+    expect(document.activeElement).toBe(input())
+  })
+
+  it('scrolls to the end again once the follow-up suggestions appear under the answer (they shrink the conversation)', async () => {
+    const { el, send } = await mount(ready(url => (url === '/api/ai/chat' ? new Response(sse({ type: 'text', text: 'Listo.' }, { type: 'done' })) : json({}))))
+    const seen: boolean[] = []
+    Object.defineProperty(el.querySelector('[role="log"]')!, 'scrollTop', {
+      configurable: true, get: () => 0,
+      set: () => { seen.push(el.querySelector('[aria-label="Sugerencias"]') !== null) },
+    })
+    await send('hola')
+    await flush()
+    expect(seen.length).toBeGreaterThan(0)
+    expect(seen.at(-1)).toBe(true)
+  })
+
   it('closes with Escape and with its close button', async () => {
     const { el, click, onClose } = await mount(ready())
     await act(async () => { el.querySelector('textarea')!.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true })) })

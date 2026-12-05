@@ -121,7 +121,7 @@ function Table({ head, rows }: { head: string[]; rows: string[][] }) {
   })
   const align = (c: number) => (numeric[c] ? 'text-right' : 'text-left')
   return (
-    <div className="overflow-x-auto" role="region" aria-label="Tabla" tabIndex={0}>
+    <div className="overflow-x-auto rounded-md border border-line bg-surface px-3 py-0.5" role="region" aria-label="Tabla" tabIndex={0}>
       <table className="w-full border-collapse text-sm tabular-nums">
         <thead>
           <tr>
@@ -134,9 +134,9 @@ function Table({ head, rows }: { head: string[]; rows: string[][] }) {
           {rows.map((r, ri) => (
             <tr key={ri} className="border-b border-line last:border-b-0">
               {Array.from({ length: cols }, (_, c) => {
-                const props = { key: c, className: `whitespace-nowrap py-2 pr-3 last:pr-0 ${align(c)}` }
+                const className = `whitespace-nowrap py-2 pr-3 last:pr-0 ${align(c)}`
                 const content = inline(cell(r, c), `r${ri}c${c}`)
-                return c === 0 && !numeric[0] ? <th scope="row" {...props} className={`${props.className} font-normal`}>{content}</th> : <td {...props}>{content}</td>
+                return c === 0 && !numeric[0] ? <th key={c} scope="row" className={`${className} font-normal`}>{content}</th> : <td key={c} className={className}>{content}</td>
               })}
             </tr>
           ))}

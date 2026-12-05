@@ -90,9 +90,8 @@ function QuoteCard({ q }: { q: QuoteItem }) {
         {market && <small className="text-xs text-ink-3">{market}</small>}
       </div>
       <div className="whitespace-nowrap font-medium">{`${q.currency} ${formatNumber(q.price)}`}</div>
-      <div className="flex items-center gap-1.5 whitespace-nowrap text-xs text-ink-3">
-        <span className={cn('font-medium', tone(q.changePct))}>{formatPct(q.changePct, { digits: 1 })}</span>
-        <span aria-hidden="true">·</span>
+      <div className="flex items-center gap-1 whitespace-nowrap text-xs text-ink-3">
+        <span className={cn('mr-0.5 font-medium', tone(q.changePct))}>{formatPct(q.changePct, { digits: 1 })}</span>
         <span aria-hidden="true" className={cn('h-1.5 w-1.5 rounded-full', stale ? 'bg-warn-dot' : 'bg-ok-dot')} />
         {formatAge(q.updatedAt ?? undefined)}
       </div>
