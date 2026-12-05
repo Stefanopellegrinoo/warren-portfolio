@@ -360,6 +360,51 @@ describe('openai-compatible stream (opencode-go)', () => {
     expect(await run()).toEqual([{ type: 'error', message: 'El proveedor devolvió una respuesta inválida.' }])
   })
 
+  describe('after the first finish_reason', () => {
+    const call = (index: number, id: string) => chunk({ tool_calls: [{ index, id, function: { name: 'get_positions', arguments: '{}' } }] })
+    const usageChunk = `data: ${JSON.stringify({ choices: [], usage: { prompt_tokens: 3, completion_tokens: 4 } })}\n\n`
+
+    it('a repeated finish_reason does not emit the tool calls again: each call once, the first stop reason wins', async () => {
+      fetchMock.mockResolvedValue(sseResponse(call(0, 'call_a') + call(1, 'call_b') + chunk({}, 'tool_calls') + chunk({}, 'stop') + chunk({}, 'length') + 'data: [DONE]\n\n'))
+      expect(await run()).toEqual([
+        { type: 'tool_call', call: { id: 'call_a', name: 'get_positions', input: {} } },
+        { type: 'tool_call', call: { id: 'call_b', name: 'get_positions', input: {} } },
+        { type: 'done', stopReason: 'tool_use' },
+      ])
+    })
+
+    it('a usage chunk that carries a finish_reason emits each tool call once and keeps its usage', async () => {
+      const usageWithFinish = `data: ${JSON.stringify({ choices: [{ delta: {}, finish_reason: 'stop' }], usage: { prompt_tokens: 3, completion_tokens: 4 } })}\n\n`
+      fetchMock.mockResolvedValue(sseResponse(call(0, 'call_a') + chunk({}, 'stop') + usageWithFinish + 'data: [DONE]\n\n'))
+      expect(await run()).toEqual([
+        { type: 'tool_call', call: { id: 'call_a', name: 'get_positions', input: {} } },
+        { type: 'done', stopReason: 'tool_use', usage: { inputTokens: 3, outputTokens: 4 } },
+      ])
+    })
+
+    it('an error chunk after finish_reason does not turn the finished answer into an error: done keeps the stop reason and the usage seen', async () => {
+      fetchMock.mockResolvedValue(sseResponse(
+        chunk({ content: 'Hola' }) + chunk({}, 'stop') + usageChunk + `data: ${JSON.stringify({ error: { message: 'boom' } })}\n\n` + 'data: [DONE]\n\n',
+      ))
+      expect(await run()).toEqual([{ type: 'text', text: 'Hola' }, { type: 'done', stopReason: 'end', usage: { inputTokens: 3, outputTokens: 4 } }])
+    })
+
+    it('an error chunk after finish_reason keeps the tool calls already emitted and the tool_use stop', async () => {
+      fetchMock.mockResolvedValue(sseResponse(call(0, 'call_a') + chunk({}, 'tool_calls') + `data: ${JSON.stringify({ error: { message: 'boom' } })}\n\n`))
+      expect(await run()).toEqual([
+        { type: 'tool_call', call: { id: 'call_a', name: 'get_positions', input: {} } },
+        { type: 'done', stopReason: 'tool_use' },
+      ])
+    })
+
+    it('an error chunk BEFORE any finish_reason is still the one error', async () => {
+      fetchMock.mockResolvedValue(sseResponse(chunk({ content: 'a' }) + `data: ${JSON.stringify({ error: { message: 'boom' } })}\n\n`))
+      const events = await run()
+      expect(events.at(-1)).toMatchObject({ type: 'error' })
+      expect(events.some(e => e.type === 'done')).toBe(false)
+    })
+  })
+
   it('a stream cut before any finish_reason is one error', async () => {
     fetchMock.mockResolvedValue(sseResponse(chunk({ content: 'a' })))
     expect(await run()).toEqual([{ type: 'text', text: 'a' }, { type: 'error', message: 'La respuesta del proveedor se cortó.' }])

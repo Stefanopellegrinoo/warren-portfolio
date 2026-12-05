@@ -245,7 +245,11 @@ async function* openaiEvents(body: ReadableStream<Uint8Array>): AsyncGenerator<S
     } catch {
       continue
     }
-    if (chunk.error) return yield { type: 'error', message: STREAM_ERROR }
+    // An error after the answer finished (stop reason seen) is ignored: the answer stands, `done` follows.
+    if (chunk.error) {
+      if (stopReason !== undefined) break
+      return yield { type: 'error', message: STREAM_ERROR }
+    }
     if (isObject(chunk.usage)) usage = usageOf(chunk.usage.prompt_tokens, chunk.usage.completion_tokens) ?? usage
     const choice = chunk.choices?.[0] // a usage chunk has empty choices
     if (!choice) continue
@@ -258,7 +262,7 @@ async function* openaiEvents(body: ReadableStream<Uint8Array>): AsyncGenerator<S
       c.args += f.function?.arguments ?? ''
       calls.set(f.index, c)
     }
-    if (choice.finish_reason) {
+    if (choice.finish_reason && stopReason === undefined) { // the first finish_reason settles the turn; a repeat emits nothing
       for (const [, c] of [...calls].sort((a, b) => a[0] - b[0])) {
         const parsed = parseInput(c.args)
         if (!parsed.ok) return yield { type: 'error', message: INVALID_RESPONSE }
