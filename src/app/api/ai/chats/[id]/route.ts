@@ -21,7 +21,7 @@ interface View {
   role: 'user' | 'assistant'
   text: string
   proposals?: Proposal[]
-  /** The cards of the read tools the message called, as the stream's `data` events carried them. */
+  /** The external data (quotes) the message read, with its source, as the stream's `data` events carried them. */
   data?: DataBlock[]
 }
 type Stored = { id: string; role: string; content: unknown }
@@ -32,7 +32,7 @@ const STATUSES = ['pending', 'created', 'cancelled']
 
 /**
  * Stored rows (oldest first) as the messages the panel shows. A tool row only matters as a proposal or as a data
- * block (get_portfolio, get_quotes): it is folded into the assistant message whose toolCalls hold its call id.
+ * block (get_quotes: external data; the user's own data is never a card): it is folded into the assistant message whose toolCalls hold its call id.
  * An assistant turn that only called other read tools (no text, no proposal, no data) is dropped: it would be an empty bubble.
  */
 function fold(rows: Stored[]): View[] {

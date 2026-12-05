@@ -78,8 +78,9 @@ async function mount(handler: Handler, o: { pathname?: string; open?: boolean; o
 const asSheet = () => vi.stubGlobal('matchMedia', (q: string) => ({ matches: q.includes('max-width: 1199px'), media: q, addEventListener() {}, removeEventListener() {} }))
 const lastBot = (el: HTMLElement) => [...el.querySelectorAll<HTMLElement>('[data-role="assistant"]')].at(-1)!
 const position = { ticker: 'NVDA', market: null, assetType: 'ACCION', valueUsd: 2487.6, weight: 0.199, dayChangePct: 0.031, pnlUsd: 1062.4, pnlPct: 0.745 }
-const lossPosition = { ticker: 'BCBA:YPF', market: 'BCBA', assetType: 'ACCION', valueUsd: 2086, weight: 0.167, dayChangePct: -0.018, pnlUsd: -196.4, pnlPct: -0.086 }
-const quote = (ticker: string, changePct: number | null, updatedAt: string | null = new Date(Date.now() - 120_000).toISOString()) => ({ ticker, price: 7340, currency: 'USD', changePct, updatedAt })
+const ago = (min: number) => new Date(Date.now() - min * 60_000).toISOString()
+const SOURCE = 'Yahoo Finance'
+const quote = (ticker: string, changePct: number | null, updatedAt: string | null = ago(2)) => ({ ticker, price: 7340, currency: 'USD', changePct, updatedAt })
 
 const ready = (extra?: Handler): Handler => (url, init) => {
   if (url === '/api/ai/settings') return json({ providers: [], settings })
@@ -449,16 +450,14 @@ describe('AssistantPanel: streaming', () => {
     expect(steps()[0].textContent).toContain('Consultando tu cartera…')
 
     t += 400
-    await live.push(sse({ type: 'data', kind: 'positions', items: [position, lossPosition] }))
+    await live.push(sse({ type: 'tool', name: 'get_quotes' }))
     expect(steps()[0].dataset.state).toBe('done')
     expect(steps()[0].querySelector('svg.animate-spin')).toBeNull()
-    expect(steps()[0].textContent).toBe('Consultando tu cartera· 2 posiciones0,4 s')
-
-    await live.push(sse({ type: 'tool', name: 'get_quotes' }))
+    expect(steps()[0].textContent).toBe('Consultando tu cartera0,4 s') // the portfolio is the user's own: no detail, no cards
     t += 900
-    await live.push(sse({ type: 'data', kind: 'quotes', items: [quote('GGAL', 0.024), quote('YPF', -0.018)] }))
+    await live.push(sse({ type: 'data', kind: 'quotes', source: SOURCE, items: [quote('GGAL', 0.024), quote('YPF', -0.018)] }))
     expect(steps().map(s => s.textContent)).toEqual([
-      'Consultando tu cartera· 2 posiciones0,4 s',
+      'Consultando tu cartera0,4 s',
       'Consultando cotizaciones· GGAL, YPF0,9 s',
     ])
 
@@ -469,74 +468,87 @@ describe('AssistantPanel: streaming', () => {
     vi.restoreAllMocks()
   })
 
-  it('shows "Datos usados" with position cards (value, weight bar, day and result colored by sign) and quote cards', async () => {
-    const { el, send } = await mount(ready((url) => url === '/api/ai/chat'
-      ? new Response(sse(
-        { type: 'tool', name: 'get_portfolio' },
-        { type: 'data', kind: 'positions', items: [position, lossPosition] },
-        { type: 'tool', name: 'get_quotes' },
-        { type: 'data', kind: 'quotes', items: [quote('GGAL', 0.024), quote('YPF', -0.018)] },
-        { type: 'text', text: 'Mirá.' },
-        { type: 'done' },
-      )) : json({})))
-    await send('hola')
-    const bot = lastBot(el)
-    expect(bot.querySelector('h4')!.textContent).toBe('Datos usados')
+  describe('Fuentes (S7: only external data, collapsed)', () => {
+    const quotes = (items: unknown[], extra: object = {}) => ({ type: 'data', kind: 'quotes', source: SOURCE, items, ...extra })
+    const run = (...events: unknown[]) => mount(ready((url) => url === '/api/ai/chat' ? new Response(sse(...events, { type: 'text', text: 'Mirá.' }, { type: 'done' })) : json({})))
+    const disclosure = (el: HTMLElement) => lastBot(el).querySelector<HTMLButtonElement>('button[aria-expanded]')!
     const tone = (card: Element, text: string) => [...card.querySelectorAll('span')].find(s => s.textContent === text)?.className ?? ''
 
-    const nvda = bot.querySelector('article[aria-label="Posición NVDA"]')!
-    expect(nvda.textContent).toMatch(/NVDA/)
-    expect(nvda.textContent).toMatch(/USD\s2\.487,60/)
-    expect(nvda.textContent).toContain('Peso 19,9 %')
-    expect(tone(nvda, '+3,1 %')).toContain('text-ok')
-    expect(tone(nvda, '+1.062,40')).toContain('text-ok')
-    expect(tone(nvda, '+74,5 %')).toContain('text-ok')
-    expect(nvda.querySelector<HTMLElement>('[data-weight-bar]')!.style.width).toBe('19.9%')
+    it('shows no position cards and no "Datos usados" for the user\'s own data, even if a positions block arrives', async () => {
+      const { el, send } = await run({ type: 'tool', name: 'get_portfolio' }, { type: 'data', kind: 'positions', items: [position] })
+      await send('hola')
+      const bot = lastBot(el)
+      expect(bot.querySelector('article')).toBeNull()
+      expect(bot.querySelector('h4')).toBeNull()
+      expect(bot.querySelector('button[aria-expanded]')).toBeNull()
+      expect(bot.textContent).not.toContain('Fuentes')
+    })
 
-    const ypf = bot.querySelector('article[aria-label="Posición BCBA:YPF"]')!
-    expect(ypf.textContent).toContain('YPF')
-    expect(ypf.textContent).toContain('BCBA')
-    expect(tone(ypf, '−1,8 %')).toContain('text-danger')
-    expect(tone(ypf, '−196,40')).toContain('text-danger')
-    expect(tone(ypf, '−8,6 %')).toContain('text-danger')
+    it('puts a collapsed "Fuentes · Yahoo Finance · cotizaciones de hace N min" button under the answer, age from the oldest quote', async () => {
+      const { el, send } = await run({ type: 'tool', name: 'get_quotes' }, quotes([quote('GGAL', 0.024, ago(2)), quote('YPF', -0.018, ago(10))]))
+      await send('hola')
+      const b = disclosure(el)
+      expect(b.textContent).toBe('Fuentes · Yahoo Finance · cotizaciones de hace 10 min')
+      expect(b.getAttribute('aria-expanded')).toBe('false')
+      expect(lastBot(el).querySelector('article')).toBeNull()
+      expect(lastBot(el).querySelector('h4')).toBeNull()
+      expect(b.className).toContain('max-[819px]:min-h-11')
+      expect(lastBot(el).textContent).toMatch(/Mirá\.Fuentes/) // under the answer
+    })
 
-    const ggal = bot.querySelector('article[aria-label="Cotización GGAL"]')!
-    expect(ggal.textContent).toMatch(/USD\s7\.340,00/)
-    expect(ggal.textContent).toContain('hace 2 min')
-    expect(tone(ggal, '+2,4 %')).toContain('text-ok')
-    expect(tone(bot.querySelector('article[aria-label="Cotización YPF"]')!, '−1,8 %')).toContain('text-danger')
-  })
+    it('expands to the quote cards (aria-controls) and collapses again', async () => {
+      const { el, send } = await run(quotes([quote('GGAL', 0.024), quote('YPF', -0.018)]))
+      await send('hola')
+      await act(async () => { disclosure(el).click() })
+      const b = disclosure(el)
+      expect(b.getAttribute('aria-expanded')).toBe('true')
+      const region = document.getElementById(b.getAttribute('aria-controls')!)!
+      expect(region.querySelectorAll('article')).toHaveLength(2)
+      const ggal = region.querySelector('article[aria-label="Cotización GGAL"]')!
+      expect(ggal.textContent).toMatch(/USD\s7\.340,00/)
+      expect(ggal.textContent).toContain('hace 2 min')
+      expect(tone(ggal, '+2,4 %')).toContain('text-ok')
+      expect(tone(region.querySelector('article[aria-label="Cotización YPF"]')!, '−1,8 %')).toContain('text-danger')
+      await act(async () => { disclosure(el).click() })
+      expect(disclosure(el).getAttribute('aria-expanded')).toBe('false')
+      expect(lastBot(el).querySelector('article')).toBeNull()
+    })
 
-  it('shows a dash for what a card does not have, never a zero', async () => {
-    const { el, send } = await mount(ready((url) => url === '/api/ai/chat'
-      ? new Response(sse(
-        { type: 'data', kind: 'positions', items: [{ ...position, ticker: 'ZZZ', valueUsd: null, weight: null, dayChangePct: null, pnlUsd: null, pnlPct: null }] },
-        { type: 'data', kind: 'quotes', items: [quote('ABC', null, null)] },
-        { type: 'done' },
-      )) : json({})))
-    await send('hola')
-    const zzz = lastBot(el).querySelector('article[aria-label="Posición ZZZ"]')!
-    expect(zzz.textContent).toContain('Día —')
-    expect(zzz.textContent).not.toContain('Peso')
-    expect(zzz.querySelector('[data-weight-bar]')).toBeNull()
-    expect(lastBot(el).querySelector('article[aria-label="Cotización ABC"]')!.textContent).toContain('—')
-  })
+    it('merges several quote blocks of one answer into one disclosure, with the oldest age', async () => {
+      const { el, send } = await run(quotes([quote('GGAL', 0.024, ago(3))]), quotes([quote('AAPL', 0.01, ago(30))]))
+      await send('hola')
+      expect(lastBot(el).querySelectorAll('button[aria-expanded]')).toHaveLength(1)
+      expect(disclosure(el).textContent).toBe('Fuentes · Yahoo Finance · cotizaciones de hace 30 min')
+      await act(async () => { disclosure(el).click() })
+      expect(lastBot(el).querySelectorAll('article')).toHaveLength(2)
+    })
 
-  it('folds a long list of cards behind "Ver todas"', async () => {
-    const many = Array.from({ length: 8 }, (_, i) => ({ ...position, ticker: `T${i}` }))
-    const { el, send, click } = await mount(ready((url) => url === '/api/ai/chat' ? new Response(sse({ type: 'data', kind: 'positions', items: many }, { type: 'done' })) : json({})))
-    await send('hola')
-    expect(lastBot(el).querySelectorAll('article')).toHaveLength(5)
-    await click('Ver todas (8)')
-    expect(lastBot(el).querySelectorAll('article')).toHaveLength(8)
-  })
+    it('without any quote time the line names the source only; dashes for what a card lacks, never a zero', async () => {
+      const { el, send } = await run(quotes([quote('ABC', null, null)]))
+      await send('hola')
+      expect(disclosure(el).textContent).toBe('Fuentes · Yahoo Finance')
+      await act(async () => { disclosure(el).click() })
+      expect(lastBot(el).querySelector('article[aria-label="Cotización ABC"]')!.textContent).toContain('—')
+    })
 
-  it('never renders the cards\' text as markup', async () => {
-    const { el, send } = await mount(ready((url) => url === '/api/ai/chat'
-      ? new Response(sse({ type: 'data', kind: 'positions', items: [{ ...position, ticker: '<img src=x onerror=alert(1)>' }] }, { type: 'done' })) : json({})))
-    await send('hola')
-    expect(el.querySelector('img')).toBeNull()
-    expect(lastBot(el).textContent).toContain('<img src=x onerror=alert(1)>')
+    it('folds a long list of cards behind "Ver todas"', async () => {
+      const { el, send, click } = await run(quotes(Array.from({ length: 8 }, (_, i) => quote(`T${i}`, 0.01))))
+      await send('hola')
+      await act(async () => { disclosure(el).click() })
+      expect(lastBot(el).querySelectorAll('article')).toHaveLength(6)
+      await click('Ver todas (8)')
+      expect(lastBot(el).querySelectorAll('article')).toHaveLength(8)
+    })
+
+    it('never renders the source or the cards\' text as markup', async () => {
+      const { el, send } = await run(quotes([quote('<img src=x onerror=alert(1)>', 0.01)], { source: '<b>Y</b>' }))
+      await send('hola')
+      await act(async () => { disclosure(el).click() })
+      expect(el.querySelector('img')).toBeNull()
+      expect(el.querySelector('b:not(.font-semibold)')).toBeNull()
+      expect(lastBot(el).textContent).toContain('<img src=x onerror=alert(1)>')
+      expect(disclosure(el).textContent).toContain('<b>Y</b>')
+    })
   })
 
   it('a retract event replaces the streamed answer with its message, then done unlocks the input', async () => {
@@ -741,14 +753,18 @@ describe('AssistantPanel: reopened chats', () => {
     return m
   }
 
-  it('shows the cards of the data the answer used', async () => {
+  it('shows the stored sources collapsed, and the quote cards once expanded; a stored positions block shows nothing', async () => {
     const { el } = await open([
       { id: 'm1', role: 'user', text: 'cómo voy' },
-      { id: 'm2', role: 'assistant', text: 'Vas bien.', data: [{ kind: 'positions', items: [position, lossPosition] }, { kind: 'quotes', items: [quote('GGAL', 0.024)] }] },
+      { id: 'm2', role: 'assistant', text: 'Vas bien.', data: [{ kind: 'positions', items: [position] }, { kind: 'quotes', source: SOURCE, items: [quote('GGAL', 0.024, ago(5))] }] },
     ])
     const bot = lastBot(el)
-    expect(bot.querySelector('h4')!.textContent).toBe('Datos usados')
-    expect(bot.querySelectorAll('article[aria-label^="Posición"]')).toHaveLength(2)
+    expect(bot.querySelector('h4')).toBeNull()
+    expect(bot.querySelector('article')).toBeNull()
+    const b = bot.querySelector<HTMLButtonElement>('button[aria-expanded]')!
+    expect(b.textContent).toBe('Fuentes · Yahoo Finance · cotizaciones de hace 5 min')
+    expect(b.getAttribute('aria-expanded')).toBe('false')
+    await act(async () => { b.click() })
     expect(bot.querySelectorAll('article[aria-label^="Cotización"]')).toHaveLength(1)
   })
 

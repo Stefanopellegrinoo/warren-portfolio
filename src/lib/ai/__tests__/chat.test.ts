@@ -700,11 +700,10 @@ describe('the tool loop', () => {
     expect((modelCalls[1].messages as ChatMessage[]).at(-1)).toMatchObject({ role: 'tool', content: JSON.stringify({ valid: false, error: 'El valor debe ser positivo.' }) })
   })
 
-  describe('the data event (cards for positions and quotes)', () => {
+  describe('the data event (the quotes an answer read, with their source)', () => {
     const QUOTES = [{ ticker: 'GGAL', price: 7.5, change: 0.06, change_pct: 0.8, last_updated: '2026-12-05T15:00:00.000Z', extended: null }]
     const PORTFOLIO = { positions: [{ ticker: 'BCBA:GGAL', quantity: 10, avg_cost: 5, total_invested: 50, market_value: 60, pnl: 10, pnl_pct: 0.2, day_change_pct: 0.031 }], onPositions: [], summary: { total_market_value: 120 } }
     const QUOTE_ITEM = { ticker: 'GGAL', price: 7.5, currency: 'USD', changePct: 0.008, updatedAt: '2026-12-05T15:00:00.000Z' }
-    const POSITION_ITEM = { ticker: 'BCBA:GGAL', market: 'BCBA', assetType: 'ACCION', valueUsd: 60, weight: 0.5, dayChangePct: 0.031, pnlUsd: 10, pnlPct: 0.2 }
 
     it('get_quotes: emits data quotes with the trimmed items (percent as a fraction) after the tool event and before the next step', async () => {
       mockExecuteTool.mockResolvedValue(QUOTES)
@@ -713,18 +712,18 @@ describe('the tool loop', () => {
       expect(events).toEqual([
         expect.objectContaining({ type: 'chat' }),
         { type: 'tool', name: 'get_quotes' },
-        { type: 'data', kind: 'quotes', items: [QUOTE_ITEM] },
+        { type: 'data', kind: 'quotes', source: 'Yahoo Finance', items: [QUOTE_ITEM] },
         { type: 'text', text: 'GGAL vale 7,5.' },
         { type: 'done' },
       ])
     })
 
-    it('get_portfolio: emits data positions with the trimmed items', async () => {
+    it("get_portfolio: emits no data (the user's own data is never a card), but the stored row keeps the full result", async () => {
       mockExecuteTool.mockResolvedValue(PORTFOLIO)
       script([call('c1', 'get_portfolio', {}), done('tool_use')], [text('Listo'), done()])
       const events = await run()
-      expect(events.map(e => e.type)).toEqual(['chat', 'tool', 'data', 'text', 'done'])
-      expect(events[2]).toEqual({ type: 'data', kind: 'positions', items: [POSITION_ITEM] })
+      expect(events.map(e => e.type)).toEqual(['chat', 'tool', 'text', 'done'])
+      expect(messages()[2].content).toEqual({ toolCallId: 'c1', name: 'get_portfolio', result: PORTFOLIO })
     })
 
     it("goes after the step's proposals and only once the step's rows are stored; the stored row keeps the full result", async () => {
@@ -741,21 +740,20 @@ describe('the tool loop', () => {
       expect(messages()[2].content).toEqual({ toolCallId: 'q1', name: 'get_quotes', result: QUOTES })
     })
 
-    it('emits one data event per tool call, in call order, and none for a tool without cards', async () => {
+    it('emits one data event per tool call that has a card, in call order, and none for the rest (portfolio included)', async () => {
       mockExecuteTool.mockImplementation(async (name: string) => (name === 'get_quotes' ? QUOTES : name === 'get_portfolio' ? PORTFOLIO : { alerts: [] }))
       script([call('a', 'get_portfolio', {}), call('b', 'get_price_alerts', {}), call('c'), done('tool_use')], [text('Listo'), done()])
       const events = await run()
-      expect(events.map(e => e.type)).toEqual(['chat', 'tool', 'tool', 'tool', 'data', 'data', 'text', 'done'])
-      expect(events.filter(e => e.type === 'data').map(e => e.kind)).toEqual(['positions', 'quotes'])
+      expect(events.map(e => e.type)).toEqual(['chat', 'tool', 'tool', 'tool', 'data', 'text', 'done'])
+      expect(events.filter(e => e.type === 'data').map(e => e.kind)).toEqual(['quotes'])
     })
 
     it.each([
       ['a tool error', { error: 'No pude leer ese dato.' }],
-      ['an empty portfolio', { positions: [], onPositions: [], summary: {} }],
       ['quotes that are all unavailable', [{ ticker: 'GGAL', price: null, unavailable: true }]],
     ])('emits no data for %s', async (_n, result) => {
       mockExecuteTool.mockResolvedValue(result)
-      script([call('q1', 'get_portfolio', {}), done('tool_use')], [text('Listo'), done()])
+      script([call('q1'), done('tool_use')], [text('Listo'), done()])
       expect((await run()).map(e => e.type)).toEqual(['chat', 'tool', 'text', 'done'])
     })
 

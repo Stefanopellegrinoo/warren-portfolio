@@ -11,7 +11,7 @@ import type { DataBlock } from '@/lib/ai/data-block'
 import { cn } from '@/lib/utils'
 import { useChartStore } from '@/lib/store/chart-store'
 import AlertProposalCard, { type Proposal } from './AlertProposalCard'
-import { AdviceNote, DataCards, Mark, Notice, ToolSteps, type Step } from './AssistantParts'
+import { AdviceNote, Mark, Notice, Sources, ToolSteps, type Step } from './AssistantParts'
 import { setAssistantBusy } from './open-state'
 import RichText from './RichText'
 import { createSseParser } from './sse'
@@ -80,7 +80,6 @@ const finish = (steps: Step[] | undefined, now: number) => steps?.map(s => (s.ms
 
 const short = (t: string) => t.slice(t.lastIndexOf(':') + 1)
 function dataDetail(block: DataBlock) {
-  if (block.kind === 'positions') return `${block.items.length} ${block.items.length === 1 ? 'posición' : 'posiciones'}`
   const names = block.items.slice(0, 3).map(i => short(i.ticker)).join(', ')
   return block.items.length > 3 ? `${names}…` : names
 }
@@ -263,11 +262,10 @@ export default function AssistantPanel({ open, onClose, pathname }: { open: bool
             case 'data': {
               // SAFETY: the server's `data` event is `{ type: 'data' } & DataBlock` (src/lib/ai/chat.ts); the kind is checked next.
               const block = event as unknown as DataBlock
-              if (block.kind !== 'positions' && block.kind !== 'quotes') break
-              const tool = block.kind === 'positions' ? 'get_portfolio' : 'get_quotes'
+              if (block.kind !== 'quotes') break // the user's own data is never a card (S7): an old or stray block is ignored
               update(botId, m => {
                 const steps = finish(m.steps, Date.now())
-                const at = steps?.findLastIndex(s => s.name === tool && s.detail === undefined) ?? -1
+                const at = steps?.findLastIndex(s => s.name === 'get_quotes' && s.detail === undefined) ?? -1
                 return { ...m, steps: steps?.map((s, i) => (i === at ? { ...s, detail: dataDetail(block) } : s)), data: [...(m.data ?? []), block] }
               })
               break
@@ -374,7 +372,7 @@ export default function AssistantPanel({ open, onClose, pathname }: { open: bool
         {p.refusal && <Notice kind="refusal">{REFUSAL}</Notice>}
         {p.retract !== undefined && <Notice kind="retract" title="Respuesta retirada">{p.retract}</Notice>}
         {m.proposals?.map(pr => <AlertProposalCard key={pr.proposalId} chatId={chatId ?? ''} proposal={pr} />)}
-        {m.data && m.data.length > 0 && <DataCards blocks={m.data} />}
+        {m.data && m.data.length > 0 && <Sources blocks={m.data} />}
         {m.error && <Notice kind="error" title="No se pudo responder" onRetry={isLast && !sending ? () => retry(m.id) : undefined}>{m.error}</Notice>}
         {p.advice && <AdviceNote>{ADVICE_NOTICE}</AdviceNote>}
       </div>

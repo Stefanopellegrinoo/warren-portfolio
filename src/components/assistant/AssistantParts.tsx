@@ -1,9 +1,9 @@
 'use client'
 
-import { useState } from 'react'
-import { AlertTriangle, Check, Database, Info, Loader2, RefreshCw, Sparkles, Undo2 } from 'lucide-react'
+import { useId, useState } from 'react'
+import { AlertTriangle, Check, ChevronRight, Info, Loader2, RefreshCw, Sparkles, Undo2 } from 'lucide-react'
 import { cn, formatAge, formatNumber, formatPct, isPriceStale } from '@/lib/utils'
-import type { DataBlock, PositionItem, QuoteItem } from '@/lib/ai/data-block'
+import type { DataBlock, QuoteItem } from '@/lib/ai/data-block'
 
 // The pieces of an assistant message (odd/tasks/ai-experience.md T2c, boards A and D). Everything the model or a tool
 // produced reaches the page as React text, never as markup.
@@ -50,36 +50,6 @@ const tone = (n: number | null) => (n === null ? 'text-ink-3' : n > 0 ? 'text-ok
 const shortTicker = (t: string) => t.slice(t.lastIndexOf(':') + 1)
 const prefix = (t: string) => (t.includes(':') ? t.slice(0, t.indexOf(':')).toUpperCase() : null)
 
-function PositionCard({ p }: { p: PositionItem }) {
-  const weight = p.weight === null ? null : Math.min(100, Math.max(0, Math.round(p.weight * 1000) / 10))
-  return (
-    <article aria-label={`Posición ${p.ticker}`} className="grid gap-1 rounded-md border border-line bg-surface px-3 py-2.5">
-      <div className="flex items-baseline justify-between gap-2">
-        <span>
-          <b className="font-semibold">{shortTicker(p.ticker)}</b>
-          <small className="ml-1.5 text-xs text-ink-3">{p.market ?? (p.assetType === 'ON' ? 'ON' : 'Acción')}</small>
-        </span>
-        <span className="font-medium">{p.valueUsd === null ? '—' : `USD ${formatNumber(p.valueUsd)}`}</span>
-      </div>
-      <div className="flex flex-wrap gap-x-3.5 gap-y-0.5 text-[13px] text-ink-3">
-        {p.weight !== null && <span>Peso {formatPct(p.weight, { digits: 1, sign: false })}</span>}
-        <span>Día <span className={cn('font-medium', tone(p.dayChangePct))}>{formatPct(p.dayChangePct, { digits: 1 })}</span></span>
-        {p.pnlUsd !== null && (
-          <span>
-            Resultado <span className={cn('font-medium', tone(p.pnlUsd))}>{formatNumber(p.pnlUsd, { sign: true })}</span>
-            {p.pnlPct !== null && <> (<span className={cn('font-medium', tone(p.pnlPct))}>{formatPct(p.pnlPct, { digits: 1 })}</span>)</>}
-          </span>
-        )}
-      </div>
-      {weight !== null && (
-        <div aria-hidden="true" className="mt-0.5 h-1 overflow-hidden rounded-sm bg-neutral-soft">
-          <i data-weight-bar className="block h-full bg-neutral-dot" style={{ width: `${weight}%` }} />
-        </div>
-      )}
-    </article>
-  )
-}
-
 function QuoteCard({ q }: { q: QuoteItem }) {
   const stale = isPriceStale(q.updatedAt ?? undefined)
   const market = prefix(q.ticker)
@@ -99,8 +69,8 @@ function QuoteCard({ q }: { q: QuoteItem }) {
   )
 }
 
-/** A long list shows its first cards and folds the rest behind a button: up to 50 positions would push the answer away. */
-function Folded<T>({ items, limit, grid, render }: { items: T[]; limit: number; grid: string; render: (item: T) => React.ReactNode }) {
+/** A long list shows its first cards and folds the rest behind a button: up to 20 quotes would push the answer away. */
+function Folded<T>({ items, limit, grid, render }: { items: T[]; limit: number; grid: string; render: (item: T, i: number) => React.ReactNode }) {
   const [all, setAll] = useState(false)
   const shown = all ? items : items.slice(0, limit)
   return (
@@ -115,18 +85,35 @@ function Folded<T>({ items, limit, grid, render }: { items: T[]; limit: number; 
   )
 }
 
-/** The positions and quotes the answer used, as cards under "Datos usados". */
-export function DataCards({ blocks }: { blocks: DataBlock[] }) {
+/**
+ * S7: only external data is a source. A quiet collapsed line under the answer (provider and age of the oldest quote) that
+ * expands to the quote cards; several blocks of one answer share it. The user's own data is never shown here.
+ */
+export function Sources({ blocks }: { blocks: DataBlock[] }) {
+  const [open, setOpen] = useState(false)
+  const id = useId()
+  const quotes = blocks.filter(b => b.kind === 'quotes')
+  if (!quotes.length) return null
+  const items = quotes.flatMap(b => b.items)
+  const times = items.flatMap(q => (q.updatedAt && !Number.isNaN(Date.parse(q.updatedAt)) ? [Date.parse(q.updatedAt)] : []))
+  const age = times.length ? ` · cotizaciones de ${formatAge(new Date(Math.min(...times)).toISOString())}` : ''
   return (
-    <section className="mt-1">
-      <h4 className="mb-1.5 flex items-center gap-1.5 text-xs font-medium uppercase tracking-[0.06em] text-ink-3">
-        <Database className="h-3.5 w-3.5" strokeWidth={1.5} aria-hidden="true" />Datos usados
-      </h4>
-      <div className="grid gap-2">
-        {blocks.map((b, i) => b.kind === 'positions'
-          ? <Folded key={i} items={b.items} limit={5} grid="grid gap-2" render={p => <PositionCard key={p.ticker} p={p} />} />
-          : <Folded key={i} items={b.items} limit={6} grid="grid grid-cols-[repeat(auto-fill,minmax(120px,1fr))] gap-2" render={q => <QuoteCard key={q.ticker} q={q} />} />)}
-      </div>
+    <section className="grid gap-2">
+      <button
+        type="button"
+        aria-expanded={open}
+        aria-controls={id}
+        onClick={() => setOpen(o => !o)}
+        className="inline-flex min-h-8 w-fit max-w-full items-center gap-1 rounded-md text-left text-xs text-ink-3 hover:text-ink-2 max-[819px]:min-h-11"
+      >
+        <ChevronRight className={cn('h-3.5 w-3.5 flex-none transition-transform', open && 'rotate-90')} strokeWidth={1.5} aria-hidden="true" />
+        <span>{`Fuentes · ${quotes[0].source}${age}`}</span>
+      </button>
+      {open && (
+        <div id={id}>
+          <Folded items={items} limit={6} grid="grid grid-cols-[repeat(auto-fill,minmax(120px,1fr))] gap-2" render={(q, i) => <QuoteCard key={`${q.ticker}-${i}`} q={q} />} />
+        </div>
+      )}
     </section>
   )
 }

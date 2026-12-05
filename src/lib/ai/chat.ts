@@ -34,7 +34,7 @@ export type ChatEvent =
   | { type: 'text'; text: string }
   | { type: 'tool'; name: string }
   | { type: 'alert_proposal'; proposalId: string; alert: unknown }
-  /** Cards for what a read tool returned (data-block.ts): from the tool, not the model, so the output rail does not apply. */
+  /** The external data a read tool returned, with its source (data-block.ts): from the tool, not the model, so the output rail does not apply. */
   | ({ type: 'data' } & DataBlock)
   /** The answer shown so far broke the output rules: the panel replaces it with `message`. */
   | { type: 'retract'; message: string }
@@ -300,7 +300,7 @@ export async function* streamAssistant(o: StreamAssistantOptions): AsyncGenerato
       messages.push({ role: 'assistant', content: text, toolCalls: calls })
       const rows: { id?: string; role: 'assistant' | 'tool'; content: unknown }[] = [{ role: 'assistant', content: { text, toolCalls: calls } }]
       const proposals: ChatEvent[] = [] // emitted once the rows are stored: a click must find its row
-      const blocks: ChatEvent[] = [] // the cards, after the proposals
+      const blocks: ChatEvent[] = [] // the sources (quotes), after the proposals
 
       for (const c of calls) {
         const skip = executed >= MAX_TOOL_CALLS

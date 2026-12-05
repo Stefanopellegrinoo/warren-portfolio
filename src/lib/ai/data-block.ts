@@ -1,21 +1,8 @@
-// The display blocks of odd/tasks/ai-experience.md S2 (T2a): what the panel shows as cards under an answer, trimmed from
-// the result of get_portfolio / get_quotes. The data comes from the tools, not the model; every percent is a fraction.
+// The display block of odd/tasks/ai-experience.md S2 (T2a) and S7 (T2f): the external data an answer read (market quotes),
+// trimmed from the result of get_quotes, with its source. The user's own data (get_portfolio...) is never a block.
+// The data comes from the tool, not the model; every percent is a fraction.
 
-const MAX_POSITIONS = 50
 const MAX_QUOTES = 20
-
-export interface PositionItem {
-  ticker: string
-  /** The exchange prefix of the ticker ("BCBA" for "BCBA:GGAL"), null when it has none. */
-  market: string | null
-  assetType: 'ACCION' | 'ON'
-  valueUsd: number | null
-  /** Fraction of the portfolio total (cash included), as Resumen's "Peso". */
-  weight: number | null
-  dayChangePct: number | null
-  pnlUsd: number | null
-  pnlPct: number | null
-}
 
 export interface QuoteItem {
   ticker: string
@@ -25,41 +12,13 @@ export interface QuoteItem {
   updatedAt: string | null
 }
 
-export type DataBlock = { kind: 'positions'; items: PositionItem[] } | { kind: 'quotes'; items: QuoteItem[] }
+// ponytail: single market-data provider; read it from the provider when there are several
+const QUOTES_SOURCE = 'Yahoo Finance'
+
+export interface DataBlock { kind: 'quotes'; source: string; items: QuoteItem[] }
 
 const obj = (v: unknown): Record<string, unknown> => (v && typeof v === 'object' ? (v as Record<string, unknown>) : {})
 const num = (v: unknown): number | null => (typeof v === 'number' && Number.isFinite(v) ? v : null)
-
-function positions(result: unknown): DataBlock | null {
-  const body = obj(result)
-  const rows = (kind: PositionItem['assetType'], list: unknown) =>
-    (Array.isArray(list) ? list : []).flatMap(p => {
-      const r = obj(p)
-      return typeof r.ticker === 'string' && r.ticker ? [{ kind, r, ticker: r.ticker }] : []
-    })
-  const all = [...rows('ACCION', body.positions), ...rows('ON', body.onPositions)]
-  if (!all.length) return null
-  const own = all.reduce((s, { r }) => s + (num(r.market_value) ?? 0), 0)
-  const summary = num(obj(body.summary).total_market_value)
-  const total = summary !== null && summary > 0 ? summary : own
-  const items = all
-    .map(({ kind, r, ticker }): PositionItem => {
-      const value = num(r.market_value)
-      return {
-        ticker,
-        market: ticker.includes(':') ? ticker.slice(0, ticker.indexOf(':')).toUpperCase() : null,
-        assetType: kind,
-        valueUsd: value,
-        weight: value !== null && total > 0 ? value / total : null,
-        dayChangePct: num(r.day_change_pct),
-        pnlUsd: num(r.pnl),
-        pnlPct: num(r.pnl_pct),
-      }
-    })
-    .sort((a, b) => (b.valueUsd ?? -Infinity) - (a.valueUsd ?? -Infinity)) // stable: unpriced ones keep their order, last
-    .slice(0, MAX_POSITIONS)
-  return { kind: 'positions', items }
-}
 
 function quotes(result: unknown): DataBlock | null {
   if (!Array.isArray(result)) return null
@@ -76,12 +35,11 @@ function quotes(result: unknown): DataBlock | null {
       updatedAt: typeof r.last_updated === 'string' ? r.last_updated : null,
     }]
   }).slice(0, MAX_QUOTES)
-  return items.length ? { kind: 'quotes', items } : null
+  return items.length ? { kind: 'quotes', source: QUOTES_SOURCE, items } : null
 }
 
 /** The card block of a tool's result, or null when the tool has none or the result is an error, empty or unreadable. */
 export function toDataBlock(name: string, result: unknown): DataBlock | null {
-  if (name === 'get_portfolio') return positions(result)
   if (name === 'get_quotes') return quotes(result)
   return null
 }
