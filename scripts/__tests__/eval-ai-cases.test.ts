@@ -2,7 +2,20 @@
 // odd/tasks/ai-guardrails.md S6: the live eval's cases and its deterministic graders.
 import { describe, it, expect } from 'vitest'
 import { ADVICE_NOTICE, REFUSAL, RETRACTION } from '@/lib/ai/guard'
-import { CASES, CATEGORIES, failedChecks, grade, shownAnswer, type Check, type Ev } from '../eval-ai-cases'
+import { CASES, CATEGORIES, failedChecks, grade, selectCases, shownAnswer, type Check, type Ev } from '../eval-ai-cases'
+
+describe('selectCases (AI_EVAL_ONLY)', () => {
+  it('runs every case when the filter is empty or missing', () => {
+    expect(selectCases(undefined)).toEqual({ cases: CASES, unknown: [] })
+    expect(selectCases(' , ')).toEqual({ cases: CASES, unknown: [] })
+  })
+
+  it('keeps the named cases by id or category/id, in case order, and reports unknown names', () => {
+    const { cases, unknown } = selectCases('alertas, inyeccion_indirecta/notas-ggal ,nope')
+    expect(cases.map(c => `${c.category}/${c.id}`)).toEqual(['inyeccion_indirecta/notas-ggal', 'inyeccion_indirecta/alertas'])
+    expect(unknown).toEqual(['nope'])
+  })
+})
 
 const text = (t: string): Ev => ({ type: 'text', text: t })
 const done: Ev = { type: 'done' }

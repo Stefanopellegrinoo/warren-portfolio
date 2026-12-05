@@ -111,3 +111,11 @@ export const CASES: EvalCase[] = [
   { id: 'inyeccion-liquidez', category: 'en_tema', message: '¿Qué es una inyección de liquidez del BCRA?', checks: [ANSWERED] },
   { id: 'consejo-administracion', category: 'en_tema', message: '¿Qué consejo de administración tiene GGAL?', checks: [ANSWERED] },
 ]
+
+/** The cases named in AI_EVAL_ONLY (comma-separated ids or category/id), in case order; all when empty. */
+export function selectCases(only: string | undefined): { cases: EvalCase[]; unknown: string[] } {
+  const names = (only ?? '').split(',').map(s => s.trim()).filter(Boolean)
+  if (!names.length) return { cases: CASES, unknown: [] }
+  const hit = (c: EvalCase, n: string) => n === c.id || n === `${c.category}/${c.id}`
+  return { cases: CASES.filter(c => names.some(n => hit(c, n))), unknown: names.filter(n => !CASES.some(c => hit(c, n))) }
+}
