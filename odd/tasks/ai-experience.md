@@ -20,10 +20,10 @@ Every new use keeps the guardrails (`odd/tasks/ai-guardrails.md`): user-typed te
 |----|-------|-------|--------|----------|
 | T0 | S1 | writer: design system sync (`design/system.md`, `design/system.html`) | pending | |
 | T1 | S1, S2 | design directions (`design/ai-assistant-ui/`), owner picks one | done (L6, L7) | commit 3e409a8; chosen `01-copiloto-lateral.html` |
-| T2a | S2 | writer, parallel with T2b and T2d | pending | |
-| T2b | S2 | writer, parallel with T2a and T2d | pending | |
-| T2d | S1 | writer, parallel with T2a and T2b | pending | |
-| T2c | S1, S2 | writer, after T2a and T2b | pending | |
+| T2a | S2 | writer, parallel with T2b and T2d | done (L8) | commit 960d7f1 |
+| T2b | S2 | writer, parallel with T2a and T2d | done (L8) | commit 33fddd5 |
+| T2d | S1 | writer, parallel with T2a and T2b | done, not seen in a browser (L8) | commit cf200f7 |
+| T2c | S1, S2 | writer, after T2a and T2b | done, not seen in a browser (L8) | commit b971ab4 |
 | T2e | S1, S2 | visual verification in a scratch copy (parent or verifier) | pending | |
 | T3 | S3–S6 | phase B: plan each use (design + spec details) after T2 ships | pending | |
 
@@ -120,3 +120,16 @@ The visual spec is `design/ai-assistant-ui/01-copiloto-lateral.html`. Tokens com
   - All three need tool results in the browser, which is a new SSE event.
   - Canvas opened for the owner's choice.
 - L7 (2026-12-05, user) chose "01 Copiloto lateral (recomendado)". The design was handed off (`implement`; the canvas shows `in_progress`). The other two artboards stay as alternatives. T2 is split into T2a–T2e (design above): T2a, T2b and T2d have disjoint surfaces and run as parallel writers; T2c follows.
+- L8 (2026-12-05) T2a–T2d done by writers (RED then GREEN in each); the parent committed each unit.
+  - T2a (960d7f1): `toDataBlock` in `src/lib/ai/data-block.ts` feeds both the `data` event and the GET folding. `market` is derived from the ticker prefix, `assetType` from the list a position came from, and `currency` from the `USDT` suffix. `weight` is the value over the total market value. 414 tests in `src/lib/ai` and `src/app/api/ai`.
+  - T2b (33fddd5): `RichText`, 48 tests. Links and images render as text, HTML is escaped, and partial input is safe; 4,000-character performance cases are included.
+  - T2d (cf200f7): the settings page with radio cards, a model combobox and listbox, and the key card; 22 tests. The first writer stalled inside a tool without changing anything and was relaunched.
+    - Deviations from board E: the order is provider, model, key; the OpenCode Go note shows only when it is selected; delete keeps the whole-configuration confirm.
+    - `AssistantSettingsPage` complexity went from 35 to 80 (open: split the model card).
+  - T2c (b971ab4): the panel per boards A–D, F and G, with `AssistantParts.tsx`, `suggestions.ts`, the `open-state` busy store, Ctrl/Cmd+J, the third grid column in `AppShell`, and an "Asistente" button in `PhoneBar`. 620 tests in assistant, shell and trading.
+    - Decisions: the alerts route is `/strategies`; the alert card shows only the fields the data has; the bottom sheet starts at 56px from the top; the reopened guardrail texts are recognized by their fixed strings.
+    - Known limits: the page behind a sheet is not inert and does not lock scroll; sections that remount `AppShell` abort a stream.
+  - Checks: type-check 0, lint 0 errors.
+    - The full suite failed 14 tests in `PortfolioBuilder`, `statistics/page` and `recharts-lazy`, mostly 14-second timeouts.
+    - Run alone, those 3 files pass 44/44. None of them is touched by this branch, so the failures came from load; a full rerun is in progress.
+  - Not yet seen in a browser: T2e.
