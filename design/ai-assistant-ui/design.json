@@ -1,0 +1,28 @@
+{
+  "title": "Asistente IA de Warren: panel, respuestas y ajustes",
+  "brief": "Rediseño de todas las superficies de IA de Warren (asistente, respuestas ricas con tablas y tarjetas de posición/cotización, actividad de herramientas, estados de rechazo/retiro/error, propuesta de alerta y pantalla de ajustes) para un inversor argentino que consulta su propia cartera, en español rioplatense, en escritorio y teléfono. Cada artboard incluye conversación rica, teléfono, estado vacío y sin configurar, estados, ajustes, enganches de la fase B y un recorte en tema oscuro.",
+  "feature": "odd/tasks/ai-experience.md",
+  "artboards": [
+    {
+      "file": "01-copiloto-lateral.html",
+      "title": "Copiloto lateral",
+      "tradeoff": "Es el más cercano a lo que ya existe y deja ver la página mientras se pregunta, pero el panel de 440 px comprime tablas y tarjetas y compite por el ancho con Resumen.",
+      "width": 1440,
+      "height": 8711
+    },
+    {
+      "file": "02-comando-y-hoja.html",
+      "title": "Comando y hoja",
+      "tradeoff": "La respuesta como tarjetas de resultado es la más escaneable y la entrada (Ctrl J) es la más rápida, pero la hoja grande tapa la página y el historial de chats queda en segundo plano.",
+      "width": 1440,
+      "height": 8475
+    },
+    {
+      "file": "03-espacio-de-trabajo.html",
+      "title": "Espacio de trabajo",
+      "tradeoff": "Es el que mejor muestra de dónde salió cada número (columna Datos usados con referencias) y da lugar al historial, pero es la mayor obra: una página nueva, mover los ajustes de /asistente y mantener un panel compacto aparte.",
+      "width": 1440,
+      "height": 8725
+    }
+  ]
+}
