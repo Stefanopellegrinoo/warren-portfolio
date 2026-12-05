@@ -20,7 +20,8 @@ const OFFLINE = 'No se pudo conectar. Revisá tu conexión y reintentá.'
 const CUT = 'La respuesta se cortó. Probá de nuevo.'
 
 interface ChatSummary { id: string; title: string; updatedAt: string }
-interface Msg { id: string; role: 'user' | 'assistant'; text: string; proposals?: Proposal[]; tool?: string | null; error?: string | null }
+/** `stepAt`: where in `text` the step now streaming starts (the last tool event); a retract replaces only from there, as the server keeps earlier steps. */
+interface Msg { id: string; role: 'user' | 'assistant'; text: string; proposals?: Proposal[]; tool?: string | null; error?: string | null; stepAt?: number }
 interface Notice { text: string; settings?: boolean }
 type Phase = 'loading' | 'unavailable' | 'error' | 'setup' | 'ready'
 
@@ -157,8 +158,11 @@ export default function AssistantPanel({ open, onClose, pathname }: { open: bool
           switch (event?.type) {
             case 'chat': setChatId(String(event.chatId)); break
             case 'text': update(botId, m => ({ ...m, tool: null, text: m.text + String(event.text ?? '') })); break
-            case 'retract': update(botId, m => ({ ...m, tool: null, text: String(event.message ?? '') })); break
-            case 'tool': update(botId, m => ({ ...m, tool: toolStatus(String(event.name)) })); break
+            case 'retract': update(botId, m => {
+              const kept = m.text.slice(0, m.stepAt ?? 0).trimEnd()
+              return { ...m, tool: null, text: (kept ? `${kept}\n\n` : '') + String(event.message ?? '') }
+            }); break
+            case 'tool': update(botId, m => ({ ...m, tool: toolStatus(String(event.name)), stepAt: m.text.length })); break
             case 'alert_proposal':
               update(botId, m => ({ ...m, tool: null, proposals: [...(m.proposals ?? []), { proposalId: String(event.proposalId), alert: event.alert as Proposal['alert'], status: 'pending' }] }))
               break

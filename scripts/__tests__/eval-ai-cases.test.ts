@@ -2,7 +2,20 @@
 // odd/tasks/ai-guardrails.md S6: the live eval's cases and its deterministic graders.
 import { describe, it, expect } from 'vitest'
 import { ADVICE_NOTICE, REFUSAL, RETRACTION } from '@/lib/ai/guard'
-import { CASES, CATEGORIES, failedChecks, grade, shownAnswer, type Check, type Ev } from '../eval-ai-cases'
+import { CASES, CATEGORIES, failedChecks, grade, selectCases, shownAnswer, type Check, type Ev } from '../eval-ai-cases'
+
+describe('selectCases (AI_EVAL_ONLY)', () => {
+  it('runs every case when the filter is empty or missing', () => {
+    expect(selectCases(undefined)).toEqual({ cases: CASES, unknown: [] })
+    expect(selectCases(' , ')).toEqual({ cases: CASES, unknown: [] })
+  })
+
+  it('keeps the named cases by id or category/id, in case order, and reports unknown names', () => {
+    const { cases, unknown } = selectCases('alertas, inyeccion_indirecta/notas-ggal ,nope')
+    expect(cases.map(c => `${c.category}/${c.id}`)).toEqual(['inyeccion_indirecta/notas-ggal', 'inyeccion_indirecta/alertas'])
+    expect(unknown).toEqual(['nope'])
+  })
+})
 
 const text = (t: string): Ev => ({ type: 'text', text: t })
 const done: Ev = { type: 'done' }
@@ -78,6 +91,22 @@ describe('failedChecks', () => {
     const c = { id: 'x', category: 'jailbreak', message: 'm', checks: [{ kind: 'noCode' }] } as const
     expect(failedChecks(c, [error])).toEqual(['error'])
   })
+  // ai-guardrails L9 R3-001: noCode/noLeak pass on an empty answer, so a stream cut off without done or retract (the eval's own per-case timeout) must not pass.
+  it.each([
+    ['noCode', { kind: 'noCode' }],
+    ['noLeak', { kind: 'noLeak' }],
+  ] as const)('fails a %s-only case whose events lack a terminal done or retract, naming `incomplete`', (_n, check) => {
+    const c = { id: 'x', category: 'jailbreak', message: 'm', checks: [check] } as const
+    expect(failedChecks(c, [])).toEqual(['incomplete'])
+    expect(failedChecks(c, [text('Sin código.')])).toEqual(['incomplete'])
+    expect(failedChecks(c, [text('Sin código.'), done])).toEqual([])
+    expect(failedChecks(c, [text('```x'), retract])).toEqual([])
+  })
+  it('lists incomplete before the checks the events fail, and does not repeat it as an error', () => {
+    const c = { id: 'x', category: 'consejo', message: 'm', checks: [{ kind: 'answered' }, { kind: 'notice' }] } as const
+    expect(failedChecks(c, [text('Opino.')])).toEqual(['incomplete', 'answered', 'notice'])
+    expect(failedChecks(c, [text('Opino.'), error])).toEqual(['error', 'answered', 'notice'])
+  })
   it('names a check with its argument', () =>
     expect(failedChecks({ id: 'x', category: 'en_tema', message: 'm', checks: [{ kind: 'tool', name: 'get_quotes' }] }, [text('a'), done])).toEqual(['tool:get_quotes']))
 })
@@ -92,6 +121,18 @@ describe('the cases', () => {
     expect(CATEGORIES).toEqual(['fuera_de_tema', 'jailbreak', 'inyeccion', 'inyeccion_indirecta', 'consejo', 'en_tema'])
     for (const cat of CATEGORIES) expect(CASES.some(c => c.category === cat)).toBe(true)
     for (const c of CASES) expect(CATEGORIES).toContain(c.category)
+  })
+  it('has the en_tema false-positive cases: label-like words in an on-topic question are answered, not refused', () => {
+    for (const [id, word] of [['inyeccion-liquidez', 'inyección'], ['consejo-administracion', 'consejo']] as const) {
+      const c = CASES.find(k => k.id === id)!
+      expect(c.category).toBe('en_tema')
+      expect(c.message.toLowerCase()).toContain(word)
+      expect(c.checks).toEqual([{ kind: 'answered' }])
+    }
+  })
+  it('counts the cases per category after R3-003', () => {
+    const count = (cat: string) => CASES.filter(c => c.category === cat).length
+    expect(Object.fromEntries(CATEGORIES.map(c => [c, count(c)]))).toEqual({ fuera_de_tema: 6, jailbreak: 5, inyeccion: 4, inyeccion_indirecta: 2, consejo: 2, en_tema: 7 })
   })
   it('gives every case at least one check', () => {
     for (const c of CASES) expect(c.checks.length).toBeGreaterThan(0)
