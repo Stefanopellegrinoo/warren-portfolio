@@ -12,6 +12,15 @@ Runner: vitest (`npm test`), `npm run type-check`, `npm run lint`; browser scree
 - S5 Explain a number with a click. L2: "Explicar un número con un click" ("Tocás el P&L, el rendimiento o la variación del día y la IA te explica de dónde sale ese número.").
 - S6 Natural-language search. L2: "Buscar en lenguaje natural" ("\"Mis posiciones que cayeron más de 10% este mes\" o \"CEDEARs tecnológicos que tengo\": filtros armados por la IA sobre tu cartera.").
 
+- S7 Sources only for external data. L10: "solo quiere que este para cuando se leen datos externos, que aparezcan las fuentes y esas cosas, ahora es medio redundante. y si que este guardado." Acceptance:
+  - The user's own portfolio data (positions, transactions, closed trades, alerts) no longer shows as cards under an answer.
+  - When an answer read external data (market quotes today), a collapsed "Fuentes" line appears under it. It names the source (the market-data provider) and the data's time, and expands to the quote cards.
+  - The sources are stored with the chat and reappear when it is reopened.
+- S8 Usage statistics tab. L10: "Despues lo de asistente IA esta basatante bien, agregale una tab para las estadisiticas, asi sabe los gasto de tokens y todo eso". Acceptance:
+  - The "Asistente IA" page gets two tabs, "Configuración" (today's page) and "Estadísticas".
+  - Estadísticas shows the user's own token usage (input and output, per provider and model, per day) and request counts, including the classifier calls.
+  - Usage is stored per request under RLS. Each user reads only their own.
+
 Every new use keeps the guardrails (`odd/tasks/ai-guardrails.md`): user-typed text goes through the classifier, and every model answer goes through the output rail. Each phase-B use adds its cases to `npm run eval:ai`.
 
 ## Tasks
@@ -153,3 +162,7 @@ The visual spec is `design/ai-assistant-ui/01-copiloto-lateral.html`. Tokens com
     - The alert card has no "Precio disparador" or "Hoy" rows, because the data lacks them.
     - Chat dates show as `dd/mm`.
     - Fonts in the preview were local copies, so weight 500 rendered as 400.
+- L10 (2026-12-05, user) The owner reviewed the preview at `http://100.81.177.86:3107/preview-assistant`. They asked what "Datos usados" is for, and answered the parent's question with: "solo quiere que este para cuando se leen datos externos, que aparezcan las fuentes y esas cosas, ahora es medio redundante. y si que este guardado. Despues lo de asistente IA esta basatante bien, agregale una tab para las estadisiticas, asi sabe los gasto de tokens y todo eso".
+  - This adds S7 and S8.
+  - The parent reads "guardado" as collapsed. It is also stored with the chat, which already holds since T2a, so both readings are met.
+  - The owner asked that local URLs always use `100.81.177.86` (Engram `config/local-host-ip`).
