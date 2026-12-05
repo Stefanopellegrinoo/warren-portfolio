@@ -8,7 +8,7 @@ import { ADVICE_NOTICE, classifyMessage, REFUSAL, RETRACTION, violatesOutput, ty
 import { toDataBlock, type DataBlock } from './data-block'
 import { streamChat } from './providers'
 import { AI_TOOLS, executeTool } from './tools'
-import type { ChatMessage, ToolCall } from './types'
+import type { ChatMessage, TokenUsage, ToolCall } from './types'
 
 // The chat orchestration behind POST /api/ai/chat (odd/tasks/ai-assistant.md S2–S6, "T3/T4 contract"): rebuilds
 // the history, runs the bounded tool loop against the provider, persists every step with the session client
@@ -164,6 +164,8 @@ interface StepResult {
   failure?: string
   /** The output check stopped the provider call: `text` broke the rules. */
   retracted: boolean
+  /** What the provider reported for this call, when it did (S8). */
+  usage?: TokenUsage
 }
 
 interface StepOptions {
@@ -196,6 +198,7 @@ async function* readStep(o: StepOptions): AsyncGenerator<ChatEvent, StepResult> 
           break
         }
       } else if (ev.type === 'tool_call') step.calls.push(ev.call)
+      else if (ev.type === 'done') step.usage = ev.usage
       else if (ev.type === 'error') step.failure = ev.message
     }
   } finally {
@@ -221,6 +224,20 @@ export async function* streamAssistant(o: StreamAssistantOptions): AsyncGenerato
   const touch = async () => {
     const { error } = await supabase.from('ai_chats').update({ updated_at: new Date().toISOString() }).eq('id', chatId).eq('user_id', userId)
     if (error) console.error('[ai chat] could not bump the chat', error) // the messages are saved: not worth failing the answer
+  }
+
+  /** One ai_usage row per provider call (odd/tasks/ai-experience.md S8), best effort: a failure never changes the answer. */
+  const recordUsage = async (kind: 'classifier' | 'answer', usage: TokenUsage | undefined) => {
+    if (!usage) return
+    try {
+      const { error } = await supabase.from('ai_usage').insert({
+        user_id: userId, chat_id: chatId, provider: settings.provider, model: settings.model, kind,
+        input_tokens: usage.inputTokens, output_tokens: usage.outputTokens,
+      })
+      if (error) throw error
+    } catch {
+      console.error('[ai usage] insert failed') // no content, no key, not even the database's message
+    }
   }
 
   /** The retraction is stored instead of the text; nothing is emitted when the client has left. */
@@ -263,6 +280,7 @@ export async function* streamAssistant(o: StreamAssistantOptions): AsyncGenerato
 
     const previousAnswer = history.findLast(m => m.role === 'assistant' && m.content)?.content
     const verdict = await classifyMessage({ settings, message: o.message, previousAnswer, sessionId: chatId, signal })
+    await recordUsage('classifier', verdict.usage)
     if ('error' in verdict) {
       yield { type: 'error', message: verdict.error }
       return
@@ -283,7 +301,8 @@ export async function* streamAssistant(o: StreamAssistantOptions): AsyncGenerato
     let executed = 0
 
     for (let step = 0; step < MAX_STEPS; step++) {
-      const { text, calls, failure, retracted } = yield* readStep({ settings, system, messages, chatId, signal, canary })
+      const { text, calls, failure, retracted, usage } = yield* readStep({ settings, system, messages, chatId, signal, canary })
+      await recordUsage('answer', usage)
 
       // The text shown broke the rules: the retraction is what is stored, never the text, and no tool runs.
       if (retracted) {

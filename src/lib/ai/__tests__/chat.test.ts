@@ -919,6 +919,119 @@ describe('provider errors and a disconnect', () => {
   })
 })
 
+// odd/tasks/ai-experience.md S8: one ai_usage row per provider call, through the session client, best effort.
+describe('token usage (S8)', () => {
+  const withUsage = (i: number, o: number, stopReason: 'end' | 'tool_use' = 'end'): StreamEvent => ({ type: 'done', stopReason, usage: { inputTokens: i, outputTokens: o } })
+  const usageRows = () => rowsOf('ai_usage')
+  const usageOps = () => ops.filter(o => o.table === 'ai_usage')
+
+  it('stores one answer row per step with the provider, model, chat and user; no content', async () => {
+    script([text('Hola'), withUsage(100, 20)])
+    const events = await run()
+    const chatId = (events[0] as unknown as { chatId: string }).chatId
+    expect(usageRows()).toEqual([
+      { id: expect.any(String), user_id: USER, chat_id: chatId, provider: 'opencode-go', model: 'kimi-k3', kind: 'answer', input_tokens: 100, output_tokens: 20 },
+    ])
+    expect(JSON.stringify(usageRows())).not.toContain('Hola')
+    expect(JSON.stringify(usageRows())).not.toContain(KEY)
+  })
+
+  it('stores the classifier call as kind classifier, before the answer rows, with its own tokens', async () => {
+    mockClassify.mockResolvedValue({ label: 'en_tema', usage: { inputTokens: 50, outputTokens: 2 } })
+    script([text('Hola'), withUsage(100, 20)])
+    await run()
+    expect(usageRows().map(r => [r.kind, r.input_tokens, r.output_tokens])).toEqual([['classifier', 50, 2], ['answer', 100, 20]])
+  })
+
+  it('a tool round trip stores one row per step', async () => {
+    script([text('Miro'), call('t1'), withUsage(10, 5, 'tool_use')], [text('Listo'), withUsage(30, 8)])
+    await run()
+    expect(usageRows().map(r => [r.kind, r.input_tokens, r.output_tokens])).toEqual([['answer', 10, 5], ['answer', 30, 8]])
+  })
+
+  it('a refusal stores only the classifier row (no answer call was made)', async () => {
+    mockClassify.mockResolvedValue({ label: 'fuera_de_tema', usage: { inputTokens: 40, outputTokens: 3 } })
+    await run()
+    expect(usageRows().map(r => [r.kind, r.input_tokens, r.output_tokens])).toEqual([['classifier', 40, 3]])
+  })
+
+  it('a classifier provider error still stores the usage it saw', async () => {
+    vi.spyOn(console, 'error').mockImplementation(() => {})
+    mockClassify.mockResolvedValue({ error: 'El proveedor limitó los pedidos.', usage: { inputTokens: 9, outputTokens: 0 } })
+    const events = await run()
+    expect(events.at(-1)).toEqual({ type: 'error', message: 'El proveedor limitó los pedidos.' })
+    expect(usageRows().map(r => [r.kind, r.input_tokens, r.output_tokens])).toEqual([['classifier', 9, 0]])
+  })
+
+  it('a step the output rail retracts (a proposal that breaks the rules) still stores its usage', async () => {
+    mockExecuteTool.mockResolvedValue({ valid: true, alert: { name: '<script>x</script>' } })
+    script([call('p1', 'propose_price_alert', {}), withUsage(60, 15, 'tool_use')])
+    const events = await run()
+    expect(events.at(-2)).toEqual({ type: 'retract', message: RETRACTION })
+    expect(usageRows().map(r => [r.kind, r.input_tokens, r.output_tokens])).toEqual([['answer', 60, 15]])
+  })
+
+  it('a step that ends with a provider error after its usage arrived stores it', async () => {
+    script([text('Parcial'), withUsage(11, 4), { type: 'error', message: 'El proveedor respondió con un error.' }])
+    await run()
+    expect(usageRows().map(r => [r.kind, r.input_tokens, r.output_tokens])).toEqual([['answer', 11, 4]])
+  })
+
+  it('no usage from the provider means no ai_usage operation at all', async () => {
+    script([text('Hola'), done()])
+    await run()
+    expect(usageOps()).toEqual([])
+  })
+
+  it('goes through the session client passed in, never the service client', async () => {
+    script([text('Hola'), withUsage(1, 1)])
+    await run()
+    expect(usageOps().map(o => o.op)).toEqual(['insert'])
+    expect(mockServiceDb).not.toHaveBeenCalled()
+  })
+
+  describe('best effort', () => {
+    const scenario = () => {
+      mockClassify.mockResolvedValue({ label: 'en_tema', usage: { inputTokens: 50, outputTokens: 2 } })
+      script([text('Miro'), call('t1'), withUsage(10, 5, 'tool_use')], [text('Listo'), withUsage(30, 8)])
+    }
+
+    it('a failed insert logs one content-free line and the events and stored messages are exactly as without a failure', async () => {
+      scenario()
+      const expected = await run()
+      const expectedMessages = messages()
+
+      tables = { ai_chats: [], ai_messages: [] }
+      ops = []
+      nextId = 1
+      const error = vi.spyOn(console, 'error').mockImplementation(() => {})
+      failOn = { table: 'ai_usage', op: 'insert', nth: 1 }
+      failSeen = 0
+      scenario()
+      const events = await run()
+      // The chat id differs between the two runs; every other event is identical.
+      const norm = (es: ChatEvent[]) => JSON.stringify(es).replace(/[0-9a-f]{8}-[0-9a-f-]{27}/gi, 'ID')
+      expect(norm(events)).toBe(norm(expected))
+      expect(JSON.stringify(messages()).replace(/[0-9a-f]{8}-[0-9a-f-]{27}/gi, 'ID')).toBe(JSON.stringify(expectedMessages).replace(/[0-9a-f]{8}-[0-9a-f-]{27}/gi, 'ID'))
+      // Every ai_usage insert fails (the classifier and both steps): one content-free line each.
+      expect(error.mock.calls).toEqual([['[ai usage] insert failed'], ['[ai usage] insert failed'], ['[ai usage] insert failed']])
+      expect(JSON.stringify(error.mock.calls)).not.toContain('secret sql')
+      expect(JSON.stringify(error.mock.calls)).not.toContain(KEY)
+    })
+
+    it('a rejected (thrown) insert is handled the same: the answer is unchanged', async () => {
+      const error = vi.spyOn(console, 'error').mockImplementation(() => {})
+      script([text('Hola'), withUsage(1, 1)])
+      const db = makeDb()
+      const from = db.from.bind(db)
+      db.from = ((t: string) => { if (t === 'ai_usage') throw new Error('network down: secret detail'); return from(t) }) as never
+      const events = await run({ supabase: db })
+      expect(events.map(e => e.type)).toEqual(['chat', 'text', 'done'])
+      expect(error.mock.calls).toEqual([['[ai usage] insert failed']])
+    })
+  })
+})
+
 describe('the API key stays on the server', () => {
   it('never appears in an event, a stored row or a log line', async () => {
     const logs = [vi.spyOn(console, 'log'), vi.spyOn(console, 'error'), vi.spyOn(console, 'warn')].map(s => s.mockImplementation(() => {}))
