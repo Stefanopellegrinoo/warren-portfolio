@@ -34,6 +34,9 @@ Every new use keeps the guardrails (`odd/tasks/ai-guardrails.md`): user-typed te
 | T2d | S1 | writer, parallel with T2a and T2b | done, not seen in a browser (L8) | commit cf200f7 |
 | T2c | S1, S2 | writer, after T2a and T2b | done, not seen in a browser (L8) | commit b971ab4 |
 | T2e | S1, S2 | visual verification in a scratch copy (writer + parent) | done (L9) | screenshots `/tmp/ai-shots/final/` (186) |
+| T2f | S7 | writer, parallel with T4b | done (L12) | commit 169cb88 |
+| T4b | S8 (UI) | writer, parallel with T2f | done (L12) | commit c6ef58e |
+| T4a | S8 (server; Risk item 2: a new table under RLS) | writer, after T2f | pending | |
 | T3 | S3–S6 | phase B: plan each use (design + spec details) after T2 ships | pending | |
 
 ### T2 design (parent, binding for the writers)
@@ -89,6 +92,60 @@ The visual spec is `design/ai-assistant-ui/01-copiloto-lateral.html`. Tokens com
 - Screenshots of every state at 1440, 1100 and 390px, in light and dark.
 - Compare them with the artboard and fix the gaps in the real components.
 - Then the owner checks in production after the deploy. This needs no credentials and adds no auth bypass to the app.
+
+### S7 and S8 design (parent, binding for the writers)
+
+Recon (L11):
+
+- Every AI quote comes from the single market-data provider, `YahooProvider`. Quotes carry no source field.
+- Neither stream parser reads usage today.
+- The latest migration is 057.
+
+**T2f, Fuentes (S7).**
+
+- `toDataBlock` returns `null` for `get_portfolio`. The user's own data is never a card, and old stored chats with positions blocks simply skip them.
+- The quotes block gains `source: 'Yahoo Finance'`. This is a constant in `data-block.ts`, with the comment `ponytail: single market-data provider; read it from the provider when there are several`.
+- The panel drops `PositionCard` and the positions branch. Under an answer that read quotes, it shows a collapsed disclosure: `Fuentes · Yahoo Finance · cotizaciones de hace N min`. The age comes from the oldest `updatedAt`.
+- The disclosure is a button with `aria-expanded`. Expanding it shows the quote cards.
+- Reopened chats show the same, folded from the stored tool rows.
+
+**T4a, usage capture (S8, server).**
+
+- Migration `058_ai_usage.sql`, following 057's pattern (header, `begin`/`commit`, rollback). It creates `ai_usage` with these columns:
+  - `id uuid pk default gen_random_uuid()`;
+  - `user_id uuid not null references auth.users on delete cascade`;
+  - `chat_id uuid references ai_chats(id) on delete set null`, so stats survive a deleted chat;
+  - `provider text not null`, `model text not null`;
+  - `kind text not null check (kind in ('answer','classifier'))`;
+  - `input_tokens int not null check (≥0)`, `output_tokens int not null check (≥0)`;
+  - `created_at timestamptz not null default now()`.
+- It indexes `(user_id, created_at desc)` and enables RLS. It revokes all from anon and authenticated, then grants select and insert to authenticated.
+- Policies are owner-only (`auth.uid() = user_id`) for select and insert. There is no update or delete; rows go with the user through the cascade.
+- A user can insert their own made-up rows, which only skews their own stats.
+- RLS proof: the existing script's pattern, extended or a sibling script. It must show anon is denied, a user reads only their own rows, cross-user insert is denied, and update and delete are denied.
+- `providers.ts`: `done` gains optional `usage?: { inputTokens, outputTokens }`, omitted when the provider sent none, so existing `toEqual` tests hold.
+  - Anthropic: `input_tokens` comes from `message_start.message.usage` and `output_tokens` from `message_delta.usage`.
+  - OpenAI-compatible: the body adds `stream_options: { include_usage: true }`. The parser reads the final usage chunk (`prompt_tokens`, `completion_tokens`), so it emits `done` at `[DONE]` or the end of the stream, not at `finish_reason`. A chunk with empty `choices` is valid.
+  - Risk: a provider that rejects `stream_options` would break the assistant. The live eval with the owner's OpenCode Go key must pass before deploy.
+- `readStep` and `classifyMessage` return the usage they saw. `streamAssistant` inserts one `ai_usage` row per provider call through the session client: kind `classifier` for the classifier and `answer` for each step. It runs on retracted or aborted steps too, whenever usage arrived.
+  - The insert is best effort: a failure logs `[ai usage] insert failed` with no content and never fails the answer.
+  - The eval's fake storage accepts `ai_usage`.
+- `GET /api/ai/usage` is session-only and reads under RLS, with the usual 503, 401 and 500 handling. It returns the last 30 days, with Argentina dates:
+  - `totals: { questions, calls, inputTokens, outputTokens }`, where `questions` counts the `classifier` rows (one per message);
+  - `byDay: [{ date: 'YYYY-MM-DD', calls, inputTokens, outputTokens }]`, 30 entries zero-filled, oldest first;
+  - `byModel: [{ provider, model, calls, inputTokens, outputTokens }]`, sorted by total tokens, descending.
+  - The aggregation runs in JS over the rows, marked `ponytail: JS aggregation; a SQL view when a user has many thousands of rows`.
+
+**T4b, Estadísticas tab (S8, UI).**
+
+- `/asistente` gets tabs "Configuración" (today's content, unchanged) and "Estadísticas". `?tab=estadisticas` deep-links, and the tab semantics are accessible.
+- Estadísticas calls `GET /api/ai/usage` (contract above). It shows:
+  - four KPI tiles: Preguntas, Llamadas al modelo ("incluye la clasificación de cada pregunta"), Tokens de entrada, Tokens de salida;
+  - a bar chart of tokens per day over the last 30 days, input and output stacked, loaded the way the app already loads recharts;
+  - a table by provider and model.
+- The note reads "Los tokens los informa tu proveedor. No mostramos costo en dinero: depende de tu plan."
+- Empty state: "Todavía no usaste el asistente." Loading uses a skeleton, and an error shows a retry.
+- Warren tokens only. Works at 390px.
 
 ## Log
 
@@ -166,3 +223,20 @@ The visual spec is `design/ai-assistant-ui/01-copiloto-lateral.html`. Tokens com
   - This adds S7 and S8.
   - The parent reads "guardado" as collapsed. It is also stored with the chat, which already holds since T2a, so both readings are met.
   - The owner asked that local URLs always use `100.81.177.86` (Engram `config/local-host-ip`).
+- L11 Recon for S7 and S8 (explorer):
+  - `getMarketDataProvider()` is a singleton `YahooProvider`.
+  - Usage events are ignored by both parsers. The OpenAI-compatible parser yields `done` at `finish_reason`, before any usage chunk could arrive.
+  - The latest migration is 057.
+  - Tabs: `src/components/ui/tabs.tsx` (base-ui) and the `OnsTabs` style.
+  - Recharts bars: `src/app/cashflow/MonthlyTrendBars.tsx`.
+  - The design above was fixed from this. T2f and T4b have disjoint surfaces and run in parallel. T4a follows T2f, because both change the chat tests.
+- L12 (2026-12-05) T2f and T4b done by parallel writers (RED, then GREEN); the parent committed each one.
+  - T2f (169cb88): `get_portfolio` yields no data block in the stream or in the GET fold, and quotes blocks carry `source: 'Yahoo Finance'`.
+    - The panel shows a collapsed `Fuentes · Yahoo Finance · cotizaciones de hace N min` button (`aria-expanded`, `aria-controls`). Several blocks merge into one; the cards render only when expanded.
+    - Changed test expectations: position fixtures removed, and quotes expect `source`.
+  - T4b (c6ef58e): `/asistente` has the tabs "Configuración" (`SettingsTab.tsx`, moved without changes and kept mounted) and "Estadísticas" (`UsageStats.tsx`), with `?tab=estadisticas` and `router.replace`.
+    - Estadísticas shows four `KpiCard` tiles, stacked bars (`UsageBars.tsx`, loaded with `next/dynamic` and `ssr: false`), a table by model and the note. It covers the loading, error, 503 and empty states.
+    - It uses the base-ui tabs directly, because the `ui/tabs` wrappers carry undefined shadcn classes.
+    - The usage endpoint is mocked to the T4a contract.
+  - Parent check: AI, assistant and asistente tests plus the eval graders, 23 files / 649 tests; type-check 0; the scripts type-check 0; eslint 0 errors.
+  - Neither is seen in a browser yet.
