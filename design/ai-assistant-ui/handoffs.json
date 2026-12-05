@@ -1,0 +1,15 @@
+{
+  "version": 1,
+  "chosen": "01-copiloto-lateral.html",
+  "handoffs": {
+    "01-copiloto-lateral.html": {
+      "status": "in_progress",
+      "queued": false,
+      "sentAt": "2026-12-05T19:56:25.703Z",
+      "startedAt": "2026-12-05T19:57:41.662Z",
+      "implementedAt": null,
+      "feature": "odd/tasks/ai-experience.md",
+      "note": "Elegida por el dueño. Implementación en odd/tasks/ai-experience.md T2a–T2e."
+    }
+  }
+}
