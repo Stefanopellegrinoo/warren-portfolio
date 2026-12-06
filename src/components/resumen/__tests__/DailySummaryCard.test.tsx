@@ -87,6 +87,12 @@ describe('DailySummaryCard', () => {
     expect(el.textContent).not.toContain('Armando el resumen')
   })
 
+  it('keeps a currency with its signed amount, and a number with its %, from splitting across lines', async () => {
+    fetchMock.mockResolvedValue(json({ ...READY, summary: { ...READY.summary, text: '- **US$ +72,90** (+0,59 %) y ARS −1.200,00.' } }))
+    const el = await mount()
+    expect(el.querySelector('li')!.textContent).toBe('US$ +72,90 (+0,59 %) y ARS −1.200,00.')
+  })
+
   it('a model text never renders a link, an image or HTML', async () => {
     fetchMock.mockResolvedValue(json({ ...READY, summary: { ...READY.summary, text: '- [clic](http://x.test) ![i](http://x.test/a.png) <b>hola</b>' } }))
     const el = await mount()
