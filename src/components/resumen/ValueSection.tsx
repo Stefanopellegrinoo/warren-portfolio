@@ -11,7 +11,7 @@ function Figure({ label, ask, children }: { label: string; ask?: React.ReactNode
   return (
     <div className="min-w-0">
       <dt className="text-[13px] text-ink-3">{label}</dt>
-      <dd className={`mt-1 text-lg font-semibold tabular-nums leading-tight${ask ? ' flex items-center gap-1.5' : ''}`}>{children}{ask}</dd>
+      <dd className="mt-1 text-lg font-semibold tabular-nums leading-tight">{children}{ask && <span className="ml-1.5">{ask}</span>}</dd>
     </div>
   )
 }
@@ -30,6 +30,7 @@ export default function ValueSection({ figures: f, explain }: { figures: Headlin
   const ask = (figure: HeadlineFigure, label: string, shown: string) => explain && (
     <ExplainButton label={label} question={explainQuestion(label, shown, headlineDefinition(figure, explain.hasViews, explain.currency))} />
   )
+  const openAsk = ask('open', 'Resultado abierto', `${money(f.openPnl, true)} (${formatPct(f.openPnlPct)})`)
   return (
     <section aria-labelledby="h-valor" className="rounded-lg border border-line bg-surface p-5 lg:p-6">
       <div className="grid gap-6 min-[1180px]:grid-cols-[minmax(0,1.3fr)_minmax(0,2fr)] min-[1180px]:items-end">
@@ -54,10 +55,14 @@ export default function ValueSection({ figures: f, explain }: { figures: Headlin
         </div>
 
         <dl className="grid grid-cols-2 gap-x-4 gap-y-4 border-t border-line pt-5 sm:grid-cols-3 min-[1180px]:border-l min-[1180px]:border-t-0 min-[1180px]:pl-6 min-[1180px]:pt-0">
-          <Figure label="Resultado abierto" ask={ask('open', 'Resultado abierto', `${money(f.openPnl, true)} (${formatPct(f.openPnlPct)})`)}>
+          <Figure label="Resultado abierto">
             <span className={tone(f.openPnl)}>
               <span className="whitespace-nowrap">{formatNumber(f.openPnl, { sign: true })}</span>{' '}
-              <small className="whitespace-nowrap text-sm font-medium">{formatPct(f.openPnlPct)}</small>
+              {/* The button stays with the percentage when the figure wraps, never alone on a line. */}
+              <span className="whitespace-nowrap">
+                <small className="text-sm font-medium">{formatPct(f.openPnlPct)}</small>
+                {openAsk && <span className="ml-1.5">{openAsk}</span>}
+              </span>
             </span>
           </Figure>
           <Figure label={f.realizedLabel} ask={ask('realized', f.realizedLabel, money(f.realized, true))}>
