@@ -33,6 +33,13 @@ function sortedBy(rows: HoldingRow[], get: (r: HoldingRow) => number | null, dir
   })
 }
 
+/** Whether the filter reads sector or a non-day change, which only the insights have. */
+export function needsInsights(f: HoldingsFilter): boolean {
+  if (f.sectors) return true
+  if (!f.period || f.period === 'day') return false
+  return f.minChangePct !== undefined || f.maxChangePct !== undefined || f.sort?.key === 'change'
+}
+
 export function applyHoldingsFilter(rows: HoldingRow[], filter: HoldingsFilter, insights: PositionInsight[]): HoldingRow[] {
   const period = filter.period ?? 'day'
   const sectors = filter.sectors?.map(s => s.trim().toLowerCase())

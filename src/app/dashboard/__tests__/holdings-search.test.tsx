@@ -15,8 +15,8 @@ vi.hoisted(() => {
 
 // The lists print what they receive, so the test sees the rows, the sort and the label the dashboard passes.
 vi.doMock('@/components/resumen/HoldingsList', () => ({
-  default: (p: { rows: { ticker: string; dayChangePct: number | null }[]; sort: { key: string; dir: string }; changeLabel?: string }) =>
-    <p data-testid="list">{p.rows.map(r => `${r.ticker}:${r.dayChangePct}`).join(' ')} | {p.sort.key} {p.sort.dir} | {p.changeLabel ?? 'sin etiqueta'}</p>,
+  default: (p: { rows: { ticker: string; dayChangePct: number | null }[]; sort: { key: string; dir: string }; changeLabel?: string; filtered?: boolean }) =>
+    <p data-testid="list" data-filtered={String(!!p.filtered)}>{p.rows.map(r => `${r.ticker}:${r.dayChangePct}`).join(' ')} | {p.sort.key} {p.sort.dir} | {p.changeLabel ?? 'sin etiqueta'}</p>,
 }))
 vi.doMock('@/components/resumen/HoldingsTable', () => ({
   default: (p: { rows: { ticker: string }[]; changeLabel?: string }) => <p data-testid="table">{p.rows.map(r => r.ticker).join(' ')} | {p.changeLabel ?? 'sin etiqueta'}</p>,
@@ -34,18 +34,18 @@ vi.mock('@/lib/resumen/holdings', async (orig) => {
 ;(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true
 afterEach(() => { vi.unstubAllGlobals(); forgetCached(); document.body.innerHTML = '' })
 
-const json = (body: unknown) => new Response(JSON.stringify(body))
+const json = (body: unknown, status = 200) => new Response(JSON.stringify(body), { status })
 const insights = [
   { ticker: 'DUK', sector: 'Servicios públicos', change1w: 0.02, change1m: -0.15, changeYtd: 0.1 },
   { ticker: 'AAPL', sector: 'Tecnología', change1w: -0.01, change1m: 0.05, changeYtd: null },
 ]
 
-async function mount(filter: HoldingsFilter) {
+async function mount(filter: HoldingsFilter | (() => HoldingsFilter), opts: { insightsFail?: boolean } = {}) {
   vi.stubGlobal('ResizeObserver', class { observe() {} disconnect() {} })
   vi.stubGlobal('fetch', vi.fn(async (url: string) => {
     if (url === '/api/positions') return json({ summary: { total_market_value: 900, cash: { balance: 5 } }, positions: [], onPositions: [] })
-    if (url === '/api/ai/filter') return json({ status: 'ok', filter })
-    if (url === '/api/portfolio/insights') return json(insights)
+    if (url === '/api/ai/filter') return json({ status: 'ok', filter: typeof filter === 'function' ? filter() : filter })
+    if (url === '/api/portfolio/insights') return opts.insightsFail ? json({ error: 'x' }, 500) : json(insights)
     if (url.startsWith('/api/portfolio-history')) return json({ data: [] })
     if (url.startsWith('/api/cash/movements')) return json({ data: [], pagination: { total: 0 } })
     return json([])
@@ -109,6 +109,65 @@ describe('Resumen: the holdings search', () => {
     act(() => [...el.querySelectorAll('button')].find(b => b.textContent === 'Limpiar')!.click())
     expect(text('list')).toBe('DUK:0.01 AAPL:-0.02 KO:0.03 | value desc | sin etiqueta')
     expect(el.textContent).not.toContain('Ninguna posición cumple ese filtro.')
+    await unmount()
+  })
+
+  it('when the insights fail, a filter that needs them leaves the full list and says so, never "Ninguna posición"', async () => {
+    const { search, text, el, unmount } = await mount({ label: 'Tecnología', sectors: ['Tecnología'] }, { insightsFail: true })
+    await search('tecnológicas')
+    expect(text('list')).toBe('DUK:0.01 AAPL:-0.02 KO:0.03 | value desc | sin etiqueta')
+    expect(el.textContent).toContain('No pude leer el sector o la variación de tus posiciones. Probá de nuevo.')
+    expect(el.textContent).not.toContain('Ninguna posición cumple ese filtro.')
+    await unmount()
+  })
+
+  it('when the insights fail, a filter that reads only the rows still applies', async () => {
+    const { search, text, unmount } = await mount({ kinds: ['cedear'] }, { insightsFail: true })
+    await search('CEDEARs')
+    expect(text('list')).toBe('AAPL:-0.02 KO:0.03 | value desc | sin etiqueta')
+    await unmount()
+  })
+
+  it('tells the list a filter is active, and only then', async () => {
+    const { search, el, unmount } = await mount({ kinds: ['cedear'] })
+    const filteredAttr = () => el.querySelector('[data-testid="list"]')!.getAttribute('data-filtered')
+    expect(filteredAttr()).toBe('false')
+    await search('CEDEARs')
+    expect(filteredAttr()).toBe('true')
+    act(() => [...el.querySelectorAll('button')].find(b => b.textContent === 'Limpiar')!.click())
+    expect(filteredAttr()).toBe('false')
+    await unmount()
+  })
+
+  it('the filter\'s sort lasts while it is active: "Limpiar", removing the sort chip, or a search without a sort bring back the earlier sort', async () => {
+    let next: HoldingsFilter = { sort: { key: 'change', dir: 'asc' } }
+    const { search, text, el, unmount } = await mount(() => next)
+    const click = (name: string | RegExp) => act(() => [...el.querySelectorAll('button')].find(b => typeof name === 'string' ? b.textContent === name : name.test(b.getAttribute('aria-label') ?? ''))!.click())
+    const sortOf = () => text('list')!.split(' | ')[1]
+
+    await search('lo que menos subió')
+    expect(sortOf()).toBe('dayChangePct asc')
+    click('Limpiar')
+    expect(sortOf()).toBe('value desc')
+
+    await search('lo que menos subió')
+    expect(sortOf()).toBe('dayChangePct asc')
+    click(/Quitar filtro: Orden/)
+    expect(sortOf()).toBe('value desc')
+
+    await search('lo que menos subió')
+    next = { kinds: ['cedear'] }
+    await search('CEDEARs')
+    expect(sortOf()).toBe('value desc')
+
+    // A second search with a sort keeps the sort from before the first one, not the filter's.
+    next = { sort: { key: 'weight', dir: 'desc' } }
+    await search('lo más pesado')
+    next = { sort: { key: 'pnlPct', dir: 'asc' } }
+    await search('lo que menos ganó')
+    expect(sortOf()).toBe('pnlPct asc')
+    click('Limpiar')
+    expect(sortOf()).toBe('value desc')
     await unmount()
   })
 })

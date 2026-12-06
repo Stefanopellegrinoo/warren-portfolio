@@ -190,3 +190,42 @@ describe('HoldingsList and HoldingsTable change label', () => {
     expect(table()).toContain('>Hoy<')
   })
 })
+
+describe('HoldingsList and HoldingsTable while a filter is active', () => {
+  const only = [row({ ticker: 'AAL', kind: 'cedear' })]
+  const text = (h: string) => h.replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ')
+  const list = (filtered?: boolean) => renderToStaticMarkup(<HoldingsList rows={only} cash={100} cashWeightPct={5} onAdjustCash={noop} sort={DEFAULT_SORT} onSort={noop} filtered={filtered} />)
+
+  it('shows only the groups with matching rows: no empty ONs invitation and no cash group', () => {
+    const t = text(list(true))
+    expect(t).toContain('CEDEARs 1')
+    expect(t).not.toContain('No tenés ONs.')
+    expect(t).not.toContain('Explorar ONs')
+    expect(t).not.toContain('Obligaciones negociables')
+    expect(t).not.toContain('Caja')
+    expect(t).not.toContain('Ajustar saldo')
+  })
+
+  it('a matching ON still shows its group while filtering', () => {
+    const t = text(renderToStaticMarkup(<HoldingsList rows={[row({ ticker: 'YMCJO', kind: 'on', name: null, quantityLabel: 'VN 1.500', href: '/ons/mi-cartera' })]} cash={100} cashWeightPct={5} onAdjustCash={noop} sort={DEFAULT_SORT} onSort={noop} filtered />))
+    expect(t).toContain('Obligaciones negociables 1')
+    expect(t).not.toContain('Caja')
+  })
+
+  it('without a filter the list keeps the ONs invitation and the cash group', () => {
+    for (const markup of [list(), list(false)]) {
+      const t = text(markup)
+      expect(t).toContain('No tenés ONs.')
+      expect(t).toContain('Caja')
+      expect(t).toContain('Ajustar saldo')
+    }
+  })
+
+  it('the table lists only the rows it gets, with no cash row', () => {
+    const t = text(renderToStaticMarkup(<HoldingsTable rows={only} onSell={noop} sort={DEFAULT_SORT} onSort={noop} />))
+    expect(t).toContain('AAL')
+    expect(t).not.toContain('Caja')
+    expect(t).not.toContain('Dólares disponibles')
+    expect(t).not.toContain('Obligaciones negociables')
+  })
+})

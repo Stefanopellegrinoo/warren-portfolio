@@ -102,14 +102,30 @@ describe('HoldingsSearch', () => {
     expect(t.calls.filter(c => c.url === '/api/ai/filter')).toHaveLength(2)
   })
 
-  it('accepts the insights as { insights: [...] } too, and applies the filter without them when they fail', async () => {
+  it('accepts the insights as { insights: [...] } too', async () => {
     const wrapped = setup({ insights: () => json({ insights }) })
     wrapped.type('x'); await wrapped.submit()
     expect(wrapped.onChange).toHaveBeenLastCalledWith({ filter, insights })
-    act(() => root?.unmount()); document.body.innerHTML = ''
-    const broken = setup({ insights: () => json({ error: 'x' }, 500) })
+  })
+
+  it('when the insights fail, a filter that needs them is not applied: a quiet error line, no chips, the full list stays', async () => {
+    for (const needing of [{ label: 'L', sectors: ['Tecnología'] }, { label: 'L', period: '1m', maxChangePct: -0.1 }, { period: '1w', sort: { key: 'change', dir: 'asc' } }] as HoldingsFilter[]) {
+      const broken = setup({ insights: () => json({ error: 'x' }, 500), filter: () => json({ status: 'ok', filter: needing }) }, 0)
+      broken.type('x'); await broken.submit()
+      expect(broken.onChange).toHaveBeenLastCalledWith(null)
+      expect(broken.status().textContent).toBe('No pude leer el sector o la variación de tus posiciones. Probá de nuevo.')
+      expect(broken.el.querySelector('[aria-label="Filtro aplicado"]')).toBeNull()
+      expect(broken.status().textContent).not.toContain('Ninguna posición cumple ese filtro.')
+      act(() => root?.unmount()); document.body.innerHTML = ''
+    }
+  })
+
+  it('when the insights fail, a filter that reads only the rows still applies', async () => {
+    const rowsOnly: HoldingsFilter = { label: 'L', kinds: ['cedear'], minPnlPct: 0.1, period: 'day', maxChangePct: 0.5 }
+    const broken = setup({ insights: () => json({ error: 'x' }, 500), filter: () => json({ status: 'ok', filter: rowsOnly }) })
     broken.type('x'); await broken.submit()
-    expect(broken.onChange).toHaveBeenLastCalledWith({ filter, insights: [] })
+    expect(broken.onChange).toHaveBeenLastCalledWith({ filter: rowsOnly, insights: [] })
+    expect(broken.status().textContent).not.toContain('No pude leer')
   })
 
   it('removing a chip drops that criterion; removing the last one clears the search', async () => {

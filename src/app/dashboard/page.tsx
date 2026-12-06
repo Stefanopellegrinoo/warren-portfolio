@@ -1,6 +1,6 @@
 'use client'
 
-import { useState, useEffect, useCallback } from 'react'
+import { useState, useEffect, useCallback, useRef } from 'react'
 import AddTransactionModal from '@/components/ui/AddTransactionModal'
 import ImportModal from '@/components/ui/ImportModal'
 import UnpricedNotice from '@/components/ui/UnpricedNotice'
@@ -77,6 +77,7 @@ export default function DashboardPage() {
   const [sort, setSort] = useState<Sort>(DEFAULT_SORT)
   // The natural-language search (S6): lives until "Limpiar" or the page closes, never saved.
   const [applied, setApplied] = useState<AppliedFilter | null>(null)
+  const sortBeforeFilter = useRef<Sort | null>(null)
   const [currency, setCurrency] = useState<Currency>(DEFAULT_CURRENCY)
   const [movementsKey, setMovementsKey] = useState(0)
   const [marketOpen, setMarketOpen] = useState(isMarketOpen())
@@ -162,9 +163,16 @@ export default function DashboardPage() {
 
   function filterRows(next: AppliedFilter | null) {
     setApplied(next)
-    // A filter that sorts starts with that order; the column buttons still change it afterwards.
+    // A filter that sorts starts with that order (the column buttons still change it afterwards) and is undone with the
+    // filter: the sort from before the first sorting filter comes back when one ends or a later one has no sort.
     const by = next?.filter.sort
-    if (by) setSort({ key: ({ value: 'value', weight: 'weightPct', change: 'dayChangePct', pnlPct: 'pnlPct' } as const)[by.key], dir: by.dir })
+    if (by) {
+      if (!sortBeforeFilter.current) sortBeforeFilter.current = sort
+      setSort({ key: ({ value: 'value', weight: 'weightPct', change: 'dayChangePct', pnlPct: 'pnlPct' } as const)[by.key], dir: by.dir })
+    } else if (sortBeforeFilter.current) {
+      setSort(sortBeforeFilter.current)
+      sortBeforeFilter.current = null
+    }
   }
   const total = summary ? (views ? views.totals.value[currency] : summary.total_market_value) : 0
   const cash = summary ? (views ? views.totals.cash[currency] : summary.cash.balance) : 0
@@ -237,6 +245,7 @@ export default function DashboardPage() {
                 : <HoldingsList
                     rows={shownRows}
                     changeLabel={changeLabel}
+                    filtered={!!applied}
                     cash={cash}
                     cashWeightPct={total > 0 ? (cash / total) * 100 : 0}
                     cashNote={views && currency !== 'MEP' ? 'Se registra en dólar MEP' : undefined}
