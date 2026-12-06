@@ -1,6 +1,7 @@
 'use client'
 
 import { useEffect, useState } from 'react'
+import ExplainButton from '@/components/assistant/ExplainButton'
 import KpiCard, { toneOfResult } from '@/components/ui/KpiCard'
 import RiskMetricsRow, { negativeCashNote } from '@/components/ui/RiskMetricsRow'
 import MovedDepositsInfo, { fundedDepositsNote } from '@/components/ui/MovedDepositsInfo'
@@ -19,6 +20,7 @@ import { useCachedPerVisit } from '@/components/charts/use-cached-per-visit'
 import { argentinaDate } from '@/lib/utils'
 import type { Universe } from '@/lib/asset-universe'
 import type { Currency } from '@/lib/multicurrency'
+import { explainQuestion, classResultDefinition, headlineDefinition } from '@/lib/ai/explain'
 import { DEFAULT_CURRENCY, headline, readCurrency, viewsOf } from '@/lib/resumen/currency'
 import { distribution } from '@/lib/resumen/holdings'
 import { getPortfolio } from '@/lib/warren/positions'
@@ -43,6 +45,10 @@ function valueOf(payload: Portfolio, currency: Currency) {
   }
   return {
     total,
+    // For the questions of "Explicar": the figure as shown, in the currency chosen in Resumen.
+    explain: (label: string, cls: 'stocks' | 'ons', shown: string) => explainQuestion(label, shown === '—' ? shown : `${prefix} ${shown}`, classResultDefinition(cls, currency)),
+    // The same figure and definition as Resumen's "Valor de la cartera": this page reads it from the same headline().
+    explainTotal: () => explainQuestion('Valor total de la cartera', `${prefix} ${formatNumber(total)}`, headlineDefinition('total', views !== null, currency)),
     money: (n: number) => `${prefix}\u00a0${formatNumber(n)}`,
     composition: distribution(payload.summary, views, currency)
       .filter(d => d.value > 0)
@@ -218,12 +224,17 @@ export default function StatisticsPage() {
             <dl className="grid grid-cols-3 gap-x-6 gap-y-5 border-b border-line pb-5 max-[819px]:grid-cols-2">
               <div className="min-w-0 max-[819px]:col-span-2">
                 <dt className="text-[13px] text-ink-3">Valor total de la cartera</dt>
-                <dd className="font-serif text-2xl font-normal tabular-nums">{value.money(value.total)}</dd>
+                <dd className="flex items-center gap-1.5 font-serif text-2xl font-normal tabular-nums">
+                  {value.money(value.total)}
+                  <ExplainButton label="Valor total de la cartera" question={value.explainTotal()} />
+                </dd>
               </div>
-              <KpiCard label="Resultado de acciones" value={value.stocks === null ? '—' : signed(value.stocks)} tone={toneOfResult(value.stocks ?? 0)}>
+              <KpiCard label="Resultado de acciones" value={value.stocks === null ? '—' : signed(value.stocks)} tone={toneOfResult(value.stocks ?? 0)}
+                explain={value.explain('Resultado de acciones', 'stocks', value.stocks === null ? '—' : signed(value.stocks))}>
                 {combinedData && <>{plural(combinedData.stocks.positionCount, 'posición', 'posiciones')} · {plural(combinedData.stocks.closedTradesCount, 'venta', 'ventas')}</>}
               </KpiCard>
-              <KpiCard label="Resultado de ONs" value={value.ons === null ? '—' : signed(value.ons)} tone={toneOfResult(value.ons ?? 0)}>
+              <KpiCard label="Resultado de ONs" value={value.ons === null ? '—' : signed(value.ons)} tone={toneOfResult(value.ons ?? 0)}
+                explain={value.explain('Resultado de ONs', 'ons', value.ons === null ? '—' : signed(value.ons))}>
                 {combinedData && <>{plural(combinedData.ons.positionCount, 'posición', 'posiciones')} · {plural(combinedData.ons.closedTradesCount, 'venta', 'ventas')}</>}
               </KpiCard>
             </dl>
