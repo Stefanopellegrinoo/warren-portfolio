@@ -122,15 +122,15 @@ export function AnalysisCard({ ticker, className }: { ticker: string; className?
             </Link>
           </p>
         )}
-        {state.kind === 'generating' && <p className="mt-3 text-[15px] text-ink-2">Analizando el balance…</p>}
+        {state.kind === 'generating' && <p className="mt-3 text-[15px] text-ink-2 motion-safe:animate-pulse">Analizando el balance…</p>}
         {state.kind === 'error' && (
-          <div className="mt-3 flex flex-wrap items-center justify-between gap-x-4 gap-y-2">
+          <div className="mt-3 flex flex-wrap items-center gap-x-4 gap-y-2">
             <p className="min-w-0 text-[15px] text-ink-2">{state.message}</p>
             <button type="button" onClick={() => (state.retry === 'read' ? read() : generate(previous))} className={BUTTON}>Reintentar</button>
           </div>
         )}
         {state.kind === 'none' && (
-          <div className="mt-3 flex flex-wrap items-center justify-between gap-x-4 gap-y-2">
+          <div className="mt-3 flex flex-wrap items-center gap-x-4 gap-y-2">
             <p className="min-w-0 text-[15px] text-ink-2">{previous ? 'Hay un balance nuevo' : 'Usa tu asistente y tu cuota'}</p>
             <button type="button" onClick={() => generate(previous)} className={BUTTON}>Analizar con IA</button>
           </div>
