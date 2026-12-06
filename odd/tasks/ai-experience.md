@@ -42,7 +42,10 @@ Every new use keeps the guardrails (`odd/tasks/ai-guardrails.md`): user-typed te
 | T2f | S7 | writer, parallel with T4b | done (L12) | commit 169cb88 |
 | T4b | S8 (UI) | writer, parallel with T2f | done (L12) | commit c6ef58e |
 | T4a | S8 (server; Risk item 2: a new table under RLS) | writer, after T2f | done (L13) | commits 47444b8..7e751a1, 133e940..0dfa225 + tie-break; review `review-da8c50004f70c45d`, `review-1dc5a586b6a1bb82` |
-| T3 | S3–S6 | phase B: plan each use (design + spec details) after T2 ships | pending | |
+| T3 | S3–S6 | phase B: plan each use (design + spec details) after T2 ships | done (L18) | order and data decisions |
+| T6 | S3, S5 | writer (branch `feat/ai-uses`, stacked on PR #76) | pending | |
+| T7 | S4 | daily summary: design, then writer | pending | |
+| T8 | S6 | search: sector and period data, then the filter | pending | |
 
 ### T2 design (parent, binding for the writers)
 
@@ -206,6 +209,27 @@ Research (L16):
 - The by-model table adds a "Gasto" column: the amount, "estimado" when it applies, or "sin precio" when null.
 - The note becomes: "El gasto de OpenCode Go lo informa OpenCode; dentro del plan te cobran USD 0. El de Claude es un estimado con los precios públicos de Anthropic."
 
+### Phase B design, T6 (parent, binding for the writer)
+
+The asset and chart buttons (S3) and the "Explicar" buttons (S5) share one mechanism: open the panel with a question ready to send.
+
+- **Mechanism.** `open-state.ts` exports `askAssistant(text)`. It stores one pending question (a module variable plus an event, like the busy store), opens the panel and dispatches the event.
+- **How the panel uses it:**
+  - It sends the pending question only when `phase === 'ready'`, in a new chat.
+  - If a stream is running, it waits until `sending` is false and never aborts it.
+  - In the `setup`, `unavailable` or `error` phases it drops the pending question, and the panel shows that state.
+  - A second `askAssistant` before the first is sent replaces it.
+- **S3.**
+  - `AskAssistantButton` (client, `src/components/assistant/`) is labelled "Preguntar a Warren", with the sparkles icon. Its question is the existing suggestion text from `suggestions.ts` (`¿Cómo viene <TICKER> en mi cartera?`).
+  - It goes in the right column of `AssetHeader.tsx`, next to "Ver gráfico", and in the desktop trading `Header.tsx`, for the chart symbol (hidden for the portfolio symbol, like `WatchStar`).
+  - `PhoneBar` keeps its toggle; the panel already shows that symbol's chips.
+- **S5.**
+  - Each figure of `ValueSection.tsx` gets a small "Explicar" icon button, with `aria-label` "Explicar <etiqueta>": the portfolio value, the day result, the open result, the realized result and "Costo + caja". So do the KPIs of `/statistics` and `DetailedStats.tsx`, through a new optional `explain` prop on `KpiCard`.
+  - The question is plain Spanish: `Explicame <etiqueta>: <valor mostrado>. En Warren se calcula así: <definición>. ¿De dónde sale en mi cartera?`
+  - The definitions live in one place, `src/lib/ai/explain.ts`. They must match the code: both branches of `headline()` (with and without currency views) and the selected currency, `currency.ts` and `multicurrency.ts`, and each statistics KPI's real computation. The writer reads those functions; it never invents a formula.
+  - The question goes through the input classifier like any typed message.
+- Visual check of the buttons at 1440 and 390px.
+
 ## Log
 
 - L1 (2026-12-05, user): "bien, este fue el primer paso recien. Ahora tenemos que mejorar el uso de la ia en la app, tambien quiero mejorar la UI de todo de la ia, quedio muy medio pelo, asi nomas lo hciiste."
@@ -358,3 +382,20 @@ Research (L16):
   - Open, accepted: no cache in front of the plan endpoint (each Estadísticas view makes one call, rate-limited to 30 per 60 s per user); the T5b UI slice assessed medium, not due.
   - Before deploy: apply 058 and then 059 in the Supabase SQL Editor; rerun the live eval with the owner's key (`stream_options`, cost fields).
   - Full suite at 70182a8: 4792/4792, lint 0 errors, the 058 and 059 RLS proof ALL ASSERTIONS PASSED.
+- L18 (2026-12-06, user) "corre todo lo que puedas vos".
+  - Done by the parent:
+    - pushed `feat/ai-experience` and opened PR #76; its CI `test` passed; it is not merged before migrations 058 and 059 are applied and the live eval passes;
+    - recon for phase B (explorer).
+  - Not possible from here:
+    - applying the migrations: the safety policy blocks reading `.env`, and the Supabase CLI is not linked;
+    - the live eval, which needs the owner's key.
+  - The owner's answers for phase B: order "Preguntar + Explicar primero (recomendado)"; search data "Sí, sector y variación por período (recomendado)" ("Traigo el sector de cada activo que tenés (de Yahoo, guardado por una semana) y calculo la variación de 1 semana, 1 mes y en el año con el historial de precios. La búsqueda arma un filtro sobre la tabla de posiciones.").
+  - Recon facts:
+    - The panel has no prompt channel. `send(override)` exists, and the chips call it.
+    - `AssetHeader` is a server component.
+    - The figures come from `headline()` (`src/lib/resumen/currency.ts:46`), which has a branch with currency views and one without.
+    - `KpiCard` renders text only.
+    - No sector column exists. Yahoo `assetProfile` and the TradingView scanner have `sector`, and `fundamentals/summary.ts` translates it.
+    - The portfolio payload has only `day_change_pct`; `fetchDailyBars` gives history.
+    - The daily summary should be one `streamChat` call over `loadPositionsPayload` with the output rail, stored in its own table (migration 060). Not `streamAssistant`, which would create a chat.
+  - Branch `feat/ai-uses` is stacked on `feat/ai-experience` (11b8d91).
