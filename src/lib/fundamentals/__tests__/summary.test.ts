@@ -160,10 +160,10 @@ describe('priceAnswer: ¿Está cara?', () => {
 
 describe('healthAnswer: ¿Está sana?', () => {
   /** A page whose metrics hold only these "hoy" values. */
-  function sick(today: Partial<Record<MetricId, number>>, sector?: string): AssetPage {
+  function sick(today: Partial<Record<MetricId, number>>, sector?: string, industry?: string): AssetPage {
     const p = page({})
     for (const [id, v] of Object.entries(today)) p.metrics![id as MetricId].today = v
-    return { ...p, profile: sector ? ({ sector } as AssetProfile) : null }
+    return { ...p, profile: sector ? ({ sector, industry: industry ?? null } as AssetProfile) : null }
   }
   const tone = (today: Partial<Record<MetricId, number>>) => answer(healthAnswer(sick(today))).tone
   /** Net debt / EBITDA = (debt − cash) / EBITDA, all per share: the units cancel. */
@@ -225,19 +225,23 @@ describe('healthAnswer: ¿Está sana?', () => {
     expect(answer(healthAnswer({ ...sick({}), metrics: null }))).toMatchObject({ tone: null, text: 'Todavía no tenemos sus balances.' })
   })
 
-  it('banks and insurers skip debt and liquidity and point to ROE', () => {
-    const today = { debtToEquity: 9, currentRatio: 0.5, ...nd(9, 1, 1), fcfPerShare: 2, roe: 12.3 }
-    expect(answer(healthAnswer(sick(today, 'Financial Services')))).toEqual({
-      tone: 'ok', label: 'Genera caja',
-      text: 'Sí: genera caja libre. La deuda y la liquidez no aplican a bancos y aseguradoras: mirá su ROE (12 %).',
-      facts: ['fcfPerShare', 'roe'],
-    })
-    expect(answer(healthAnswer(sick({ debtToEquity: 9, roe: 9.5 }, 'Financial Services')))).toEqual({
-      tone: null, label: null, text: 'La deuda y la liquidez no aplican a bancos y aseguradoras: mirá su ROE (9,5 %).', facts: ['roe'],
-    })
-    expect(answer(healthAnswer(sick({ debtToEquity: 9 }, 'Financial Services')))).toMatchObject({
-      tone: null, text: 'La deuda y la liquidez no aplican a bancos y aseguradoras: mirá su ROE.', facts: [],
-    })
+  // Banks and insurers by industry (Yahoo's "Financial Services" sector also holds Visa or asset managers, whose debt
+  // reads as anyone's); their cash flow moves with deposits, so none of the four indicators applies (L23).
+  it('banks and insurers skip all four indicators and point to ROE', () => {
+    const today = { debtToEquity: 9, currentRatio: 0.5, ...nd(9, 1, 1), fcfPerShare: -2, roe: 12.3 }
+    const note = 'La deuda, la liquidez y el flujo de caja no se leen igual en bancos y aseguradoras: mirá su ROE'
+    for (const industry of ['Banks—Regional', 'Banks—Diversified', 'Insurance—Life', 'Insurance—Property & Casualty']) {
+      expect(answer(healthAnswer(sick(today, 'Financial Services', industry)))).toEqual({ tone: null, label: null, text: `${note} (12 %).`, facts: ['roe'] })
+    }
+    // No industry: the sector decides.
+    expect(answer(healthAnswer(sick({ debtToEquity: 9, roe: 9.5 }, 'Financial Services')))).toEqual({ tone: null, label: null, text: `${note} (9,5 %).`, facts: ['roe'] })
+    expect(answer(healthAnswer(sick({ debtToEquity: 9 }, 'Financial Services', 'Banks—Regional')))).toMatchObject({ tone: null, text: `${note}.`, facts: [] })
+  })
+
+  it('other financial-sector companies (card networks, asset managers, insurance brokers) read like anyone', () => {
+    for (const industry of ['Credit Services', 'Asset Management', 'Insurance Brokers']) {
+      expect(answer(healthAnswer(sick({ debtToEquity: 9 }, 'Financial Services', industry)))).toMatchObject({ tone: 'bad', label: 'Mucha deuda' })
+    }
     // Any other sector reads them.
     expect(answer(healthAnswer(sick({ debtToEquity: 9 }, 'Technology')))).toMatchObject({ tone: 'bad' })
   })
