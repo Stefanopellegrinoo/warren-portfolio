@@ -7,12 +7,19 @@ import { Chip, GroupHead, linkButton, toneOf } from './ui'
 
 // Narrow: ticker | name over day chip | value over result.
 // Wide (the list's own width, see cq-wide): one aligned column per figure, like a table.
-const COLS = 'cq-wide:grid-cols-[64px_minmax(0,1fr)_104px_120px_160px_64px]'
+// The ticker column fits "BCBA:GGAL" whole; the narrow one (48px) wraps it after the colon (see `breakable`).
+const COLS = 'cq-wide:grid-cols-[92px_minmax(0,1fr)_88px_104px_144px_56px]'
 const rowGrid =
   `grid min-h-14 grid-cols-[48px_minmax(0,1fr)_auto] items-center gap-x-3 gap-y-0.5 border-b border-line py-2.5 last:border-b-0 cq-wide:gap-y-0 ${COLS}`
 const valueCell = 'col-start-3 row-start-1 text-right tabular-nums cq-wide:col-start-4'
 const resultCell = 'col-start-3 row-start-2 text-right text-[13px] tabular-nums cq-wide:col-start-5 cq-wide:row-start-1 cq-wide:text-sm'
 const weightCell = 'hidden text-right text-[13px] tabular-nums text-ink-2 cq-wide:col-start-6 cq-wide:row-start-1 cq-wide:block'
+
+/** "BCBA:GGAL" wraps after the colon when its column is narrow, instead of running into the name. */
+const breakable = (ticker: string) => {
+  const i = ticker.indexOf(':')
+  return i < 0 ? ticker : <>{ticker.slice(0, i + 1)}<wbr />{ticker.slice(i + 1)}</>
+}
 
 const SORTABLE: { key: SortKey; label: string }[] = [
   { key: 'ticker', label: 'Activo' },
@@ -60,7 +67,7 @@ function Holding({ r, changeLabel }: { r: HoldingRow; changeLabel?: string }) {
     <li className={rowGrid}>
       <span className="row-span-2 flex flex-col items-start self-start pt-0.5 cq-wide:row-span-1 cq-wide:self-center cq-wide:pt-0">
         <Link href={r.href} className="font-semibold text-ink hover:text-accent-ink" aria-label={`${r.ticker}${r.name ? `, ${r.name}` : ''}, ver detalle`}>
-          {r.ticker}
+          {breakable(r.ticker)}
         </Link>
         {/* The asset page (odd/tasks/asset-page.md S1); ONs already open their own. */}
         {r.kind !== 'on' && (

@@ -124,6 +124,11 @@ export default function HoldingsSearch({ onChange, matchCount }: {
         </button>
       </div>
 
+      {/* The placeholder is cut off at phone width, so the examples show below the box until the first search. */}
+      {status.kind === 'idle' && !filter && (
+        <p className="text-[13px] text-ink-3 min-[820px]:hidden">Probá «CEDEARs tecnológicos» o «lo que cayó más de 10% este mes».</p>
+      )}
+
       {/* The region that changes with each state: announced politely, never interrupting. */}
       <div aria-live="polite" aria-busy={sending} className="min-w-0 empty:hidden">
         {sending && (
