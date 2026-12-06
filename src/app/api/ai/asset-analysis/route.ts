@@ -70,8 +70,8 @@ export async function GET(req: NextRequest) {
   try {
     if (!(await rateLimit(`rl:ai-asset-analysis-read:${userId}`, READ_LIMIT, WINDOW_SEC))) return tooManyRequests(WINDOW_SEC)
   } catch {
+    // GET never calls the model: a down limiter must not hide an analysis that is already stored.
     console.error(`[${TAG}] rate limiter failed`) // fixed line: nothing from the error
-    return failed()
   }
 
   try {
@@ -147,6 +147,10 @@ export async function POST(req: NextRequest) {
   const timeout = new Promise<AssetAnalysisResult>(resolve => {
     timer = setTimeout(() => { ctrl.abort(); resolve({ kind: 'error', message: ANALYSIS_ERROR }) }, TIMEOUT_MS)
   })
+  // A client that leaves stops the provider call too.
+  const leave = () => ctrl.abort()
+  if (req.signal.aborted) leave()
+  else req.signal.addEventListener('abort', leave, { once: true })
   let result: AssetAnalysisResult
   try {
     result = await Promise.race([generateAssetAnalysis({ supabase, userId, settings, page, signal: ctrl.signal }), timeout])
@@ -156,6 +160,7 @@ export async function POST(req: NextRequest) {
     result = { kind: 'error', message: ANALYSIS_ERROR }
   } finally {
     clearTimeout(timer)
+    req.signal.removeEventListener('abort', leave)
   }
 
   if (result.kind === 'unavailable') return NextResponse.json({ status: 'unavailable' })

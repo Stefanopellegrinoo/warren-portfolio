@@ -158,7 +158,7 @@ describe('GET /api/ai/asset-analysis', () => {
     expect((await get()).status).toBe(404)
   })
 
-  it('without settings it is 200 { status: not_set_up }: no read, no rate-limit hit, no model call', async () => {
+  it('without settings it is 200 { status: not_set_up }: no read, no model call', async () => {
     stored = null
     const res = await get()
     expect(res.status).toBe(200)
@@ -202,14 +202,34 @@ describe('GET /api/ai/asset-analysis', () => {
     expect(ops[1].filters).toEqual([['user_id', 'u1'], ['ticker', 'MELI'], ['lt:as_of', '2026-06-30']])
   })
 
-  it('over 60 reads a minute is a 429; a rate limiter that is down is { status: error } with a fixed log line', async () => {
+  it('over 60 reads a minute is a 429', async () => {
     mockRateLimit.mockResolvedValue(false)
     expect((await get()).status).toBe(429)
     expect(mockRateLimit).toHaveBeenCalledWith('rl:ai-asset-analysis-read:u1', 60, 60)
-    mockRateLimit.mockRejectedValue(new Error(`redis down at ${KEY}`))
-    expect(await (await get()).json()).toEqual({ status: 'error', message: expect.any(String) })
-    expect(logged()).not.toContain('redis down')
     expect(mockPage).not.toHaveBeenCalled()
+    expect(ops).toEqual([])
+  })
+
+  it('a rate limiter that is down does not block reading: the stored analysis is returned, one fixed log line, no model call', async () => {
+    rows = [row()]
+    mockRateLimit.mockRejectedValue(new Error(`redis down at ${KEY}`))
+    const res = await get()
+    expect(res.status).toBe(200)
+    expect(await res.json()).toEqual({ status: 'ready', analysis: shown(rows[0]) })
+    expect(logs[3].mock.calls).toEqual([['[API /ai/asset-analysis] rate limiter failed']])
+    expect(logged()).not.toContain('redis down')
+    expect(mockStreamChat).not.toHaveBeenCalled()
+    expect(writes()).toEqual([])
+  })
+
+  it('a rate limiter that is down and nothing stored is { status: none }; if the read then fails it is a 500, never the generation message', async () => {
+    mockRateLimit.mockRejectedValue(new Error('redis down'))
+    expect(await (await get()).json()).toEqual({ status: 'none' })
+    readError = { message: 'boom: secret sql detail' }
+    const res = await get()
+    expect(res.status).toBe(500)
+    expect(JSON.stringify(await res.json())).not.toContain('armar el análisis')
+    expect(mockStreamChat).not.toHaveBeenCalled()
   })
 
   it('a read failure is a 500 without the database\'s message', async () => {
@@ -372,6 +392,31 @@ describe('POST /api/ai/asset-analysis', () => {
     expect(await (await pending).json()).toEqual({ status: 'error', message: expect.any(String) })
     expect(seen?.aborted).toBe(true)
     expect(rows).toEqual([])
+  })
+
+  it('a client that leaves (the request aborts) aborts the provider call', async () => {
+    const leaves = new AbortController()
+    let seen: AbortSignal | undefined
+    mockStreamChat.mockImplementation(async function* (o: { signal: AbortSignal }) {
+      seen = o.signal
+      await new Promise((_, reject) => o.signal.addEventListener('abort', () => reject(new DOMException('aborted', 'AbortError'))))
+    })
+    const pending = POST(new NextRequest('http://localhost/api/ai/asset-analysis', { method: 'POST', body: JSON.stringify({ ticker: 'MELI' }), headers: { 'content-type': 'application/json' }, signal: leaves.signal }))
+    await vi.waitFor(() => expect(seen).toBeDefined())
+    expect(seen?.aborted).toBe(false)
+    leaves.abort()
+    expect(await (await pending).json()).toEqual({ status: 'error', message: expect.any(String) })
+    expect(seen?.aborted).toBe(true)
+    expect(rows).toEqual([])
+  })
+
+  it('a request already aborted starts the provider call aborted', async () => {
+    const left = new AbortController()
+    left.abort()
+    let seen: AbortSignal | undefined
+    mockStreamChat.mockImplementation(async function* (o: { signal: AbortSignal }) { seen = o.signal; yield text('- uno'); yield done })
+    await POST(new NextRequest('http://localhost/api/ai/asset-analysis', { method: 'POST', body: JSON.stringify({ ticker: 'MELI' }), headers: { 'content-type': 'application/json' }, signal: left.signal }))
+    expect(seen?.aborted).toBe(true)
   })
 
   it('records the usage of the call once, with no chat', async () => {
