@@ -36,7 +36,7 @@ Every new use keeps the guardrails (`odd/tasks/ai-guardrails.md`): user-typed te
 | T2e | S1, S2 | visual verification in a scratch copy (writer + parent) | done (L9) | screenshots `/tmp/ai-shots/final/` (186) |
 | T2f | S7 | writer, parallel with T4b | done (L12) | commit 169cb88 |
 | T4b | S8 (UI) | writer, parallel with T2f | done (L12) | commit c6ef58e |
-| T4a | S8 (server; Risk item 2: a new table under RLS) | writer, after T2f | pending | |
+| T4a | S8 (server; Risk item 2: a new table under RLS) | writer, after T2f | done (L13) | commits 47444b8..7e751a1, 133e940..0dfa225 + tie-break; review `review-da8c50004f70c45d`, `review-1dc5a586b6a1bb82` |
 | T3 | S3–S6 | phase B: plan each use (design + spec details) after T2 ships | pending | |
 
 ### T2 design (parent, binding for the writers)
@@ -240,3 +240,32 @@ Recon (L11):
     - The usage endpoint is mocked to the T4a contract.
   - Parent check: AI, assistant and asistente tests plus the eval graders, 23 files / 649 tests; type-check 0; the scripts type-check 0; eslint 0 errors.
   - Neither is seen in a browser yet.
+- L13 (2026-12-05) T4a and its review.
+  - T4a, by a writer in 5 commits (47444b8..7e751a1):
+    - migration 058 and `scripts/ai-usage-rls-proof.sh`;
+    - `done.usage` in both stream families;
+    - the classifier and each step record one `ai_usage` row, best effort;
+    - `GET /api/ai/usage`.
+  - Checks at 7e751a1: full suite 4662/4662; type-check, lint and the scripts type-check all 0; RLS proofs 057 and 058 ALL ASSERTIONS PASSED.
+  - The native review of the whole branch (`1ab23fa..7e751a1`) was refused with `lens_context_budget_exceeded`. It was split into slices, each reviewed or assessed in its own temporary worktree:
+    - T4a (`715537a..7e751a1`), escalated as item 2, lenses risk, resilience and reliability: APPROVED (`review-da8c50004f70c45d`). The resilience BLOCKER R4-001 (an unbounded `ai_usage` insert on the chat path) was refuted.
+    - A, design (`1ab23fa..22c72fb`): medium, not due.
+    - B, the data event and RichText (`22c72fb..b314e69`), escalated as item 2 (output rendering), lenses risk and reliability: APPROVED (`review-183586a7994dbfa5`), 4 advisories.
+    - C, settings (`b314e69..cf200f7`); D, the panel (`cf200f7..6d874be`); E, sources and stats (`6d874be..715537a`): medium, not due.
+  - Independent verifier for B (item 2): RichText, the data event, the forged stored rows and S7 all PASS.
+    - Its hostile fixtures, every prefix and a 1,500-string fuzz produced only the allowed tags and attributes: no `a`, `img`, `script`, `style`, `on*`, `href` or `src`.
+    - The slowest hostile 4,000-character input took 40 ms.
+    - Advisories, not fixed: sign colouring after a space (`tel +54`, `UTC -3`); a forged `last_updated` shows a huge age (text only).
+  - Advisory fixes from T4a's review, by a writer (133e940..0dfa225, each RED then GREEN):
+    - R1-001: the insert policy also requires `chat_id` to be null or a chat of the caller; the proof gains cross-user and missing-chat assertions.
+    - OpenAI-compatible parser: tool calls are emitted once, and an error after `finish_reason` ends with `done`.
+    - The usage route reads pages of 1000, capped at 50 pages, with a `ponytail:` note.
+  - Review of those fixes (`7e751a1..0dfa225`): APPROVED (`review-1dc5a586b6a1bb82`). Its R3-001 (no tie-break across pages) was fixed by the parent, RED then GREEN, with `.order('id')`.
+  - Its R3-004 (058 edited in place) is safe, because 058 has not been applied anywhere yet. The owner must apply the final version.
+  - The full suite at 0dfa225 failed only the 51,000-row usage test, a load timeout at 7.6 s; it passes 15/15 alone. That test now has a 30-second timeout.
+  - Open, accepted:
+    - a user can inflate their own rows up to the 50-page cap;
+    - the response has no truncation flag;
+    - a PostgREST `max-rows` below 1000 would end paging early;
+    - tokens of a retracted text step are not recorded;
+    - `stream_options` must be confirmed with the live eval on OpenCode Go before deploy.
