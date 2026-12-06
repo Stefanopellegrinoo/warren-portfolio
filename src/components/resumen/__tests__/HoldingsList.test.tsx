@@ -151,3 +151,36 @@ describe('HoldingsTable', () => {
     expect(on).toContain('aria-label="Vender YMCJO"')
   })
 })
+
+// odd/tasks/ai-experience.md S6, T8c: a filter on another period names it where "Hoy" was; without it nothing changes.
+describe('HoldingsList and HoldingsTable change label', () => {
+  const list = (label?: string, rs = rows) => renderToStaticMarkup(<HoldingsList rows={rs} cash={0} cashWeightPct={0} onAdjustCash={noop} sort={DEFAULT_SORT} onSort={noop} changeLabel={label} />)
+  const table = (label?: string, rs = rows) => renderToStaticMarkup(<HoldingsTable rows={rs} onSell={noop} sort={DEFAULT_SORT} onSort={noop} changeLabel={label} />)
+
+  it('list: the sort button and each chip say the period instead of today', () => {
+    const html = list('1 mes')
+    expect(html).toMatch(/<button[^>]*>1 mes/)
+    expect(html).not.toMatch(/<button[^>]*>Hoy/)
+    expect(html).toMatch(/−0,5 %\s*<span class="font-normal cq-wide:sr-only"> 1 mes<\/span>/)
+    expect(html).not.toContain(' hoy<')
+  })
+
+  it('table: the column head says the period', () => {
+    const html = table('en el año')
+    expect(html).toContain('>en el año<')
+    expect(html).not.toContain('>Hoy<')
+  })
+
+  it('an unknown change reads "Sin dato" under a period, "Sin precio" by default', () => {
+    expect(list('1 sem')).toContain('>Sin dato<')
+    expect(list('1 sem')).not.toContain('>Sin precio<')
+    expect(table('1 sem')).toContain('Sin dato')
+    expect(table()).toContain('Sin precio')
+  })
+
+  it('without the prop the markup is the default one', () => {
+    expect(list()).toBe(list(undefined))
+    expect(list()).toContain('−0,5 %<span class="sr-only"> hoy</span>')
+    expect(table()).toContain('>Hoy<')
+  })
+})
