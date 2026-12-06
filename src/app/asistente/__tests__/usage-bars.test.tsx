@@ -23,9 +23,9 @@ describe('Estadísticas chart', () => {
   it('draws with recharts once the usage arrives, and keeps a text list of the days for screen readers', async () => {
     vi.stubGlobal('ResizeObserver', class { observe() {} unobserve() {} disconnect() {} })
     const usage = {
-      totals: { questions: 1, calls: 2, inputTokens: 100, outputTokens: 20 },
-      byDay: [{ date: '2026-12-04', calls: 0, inputTokens: 0, outputTokens: 0 }, { date: '2026-12-05', calls: 2, inputTokens: 100, outputTokens: 20 }],
-      byModel: [{ provider: 'anthropic', model: 'claude-x', calls: 2, inputTokens: 100, outputTokens: 20 }],
+      totals: { questions: 1, calls: 2, inputTokens: 100, outputTokens: 20, costUsd: 0.002, listCostUsd: 0.002, estimated: true },
+      byDay: [{ date: '2026-12-04', calls: 0, inputTokens: 0, outputTokens: 0, listCostUsd: 0 }, { date: '2026-12-05', calls: 2, inputTokens: 100, outputTokens: 20, listCostUsd: 0.002 }],
+      byModel: [{ provider: 'anthropic', model: 'claude-x', calls: 2, inputTokens: 100, outputTokens: 20, costUsd: 0.002, listCostUsd: 0.002, estimated: true }],
     }
     vi.stubGlobal('fetch', vi.fn(async (url: string) => new Response(JSON.stringify(url === '/api/ai/usage' ? usage : { providers: [], settings: null }))))
     const { default: Page } = await import('../page')
@@ -37,6 +37,12 @@ describe('Estadísticas chart', () => {
     await vi.waitFor(() => expect(el.querySelector('.recharts-responsive-container')).not.toBeNull())
     expect(seen.recharts).toBe(true)
     expect([...el.querySelectorAll('ul.sr-only li')].map(li => li.textContent)).toEqual(['05/12: 100 tokens de entrada, 20 de salida'])
+
+    // S9: the Gasto toggle redraws the same chart with the cost series.
+    const gasto = [...el.querySelectorAll<HTMLInputElement>('fieldset input[type="radio"]')].find(r => r.parentElement!.textContent === 'Gasto')!
+    await act(async () => { gasto.click() })
+    expect(el.querySelector('.recharts-responsive-container')).not.toBeNull()
+    expect([...el.querySelectorAll('ul.sr-only li')].map(li => li.textContent)).toEqual(['05/12: < USD 0,01'])
     act(() => root.unmount())
   })
 })
