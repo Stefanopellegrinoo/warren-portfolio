@@ -36,6 +36,7 @@ export async function GET() {
       .eq('user_id', auth.user.id)
       .gte('created_at', `${days[0]}T00:00:00-03:00`)
       .order('created_at', { ascending: true })
+      .order('id', { ascending: true }) // rows of one insert share created_at: id makes the page order total
       .range(page * PAGE, (page + 1) * PAGE - 1)
     if (error) return serverError('API /ai/usage', error)
     data.push(...(rows ?? []))

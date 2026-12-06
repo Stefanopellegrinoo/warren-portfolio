@@ -88,7 +88,8 @@ describe('GET /api/ai/usage', () => {
       cols: 'provider, model, kind, input_tokens, output_tokens, created_at',
       eq: [['user_id', 'u1']],
       gte: [['created_at', '2026-11-06T00:00:00-03:00']],
-      order: [['created_at', true]],
+      // id breaks created_at ties, so a row never straddles two pages twice or not at all
+      order: [['created_at', true], ['id', true]],
       range: [0, 999],
     }])
   })
@@ -108,7 +109,8 @@ describe('GET /api/ai/usage', () => {
     expect(ops.map(o => o.range)).toEqual([[0, 999], [1000, 1999]])
   })
 
-  it('stops at 50 pages (50,000 rows)', async () => {
+  // 51k fake rows: generous timeout, the full suite runs this file under load (L13)
+  it('stops at 50 pages (50,000 rows)', { timeout: 30_000 }, async () => {
     rows = Array.from({ length: 51_000 }, (_, i) => row({ created_at: new Date(Date.parse('2026-12-01T00:00:00.000Z') + i * 1000).toISOString() }))
     const { totals } = await (await GET()).json()
     expect(ops).toHaveLength(50)
