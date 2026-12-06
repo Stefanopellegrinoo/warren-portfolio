@@ -65,19 +65,32 @@ async function sectorOf(ticker: string): Promise<string | null> {
 async function changesOf(ticker: string, today: string): Promise<Changes> {
   const symbol = yahooSymbol(ticker)
   if (!symbol) return NO_CHANGES
-  return cached(`insights:changes:v1:${ticker}`, CHANGES_TTL, async () => {
+  // The values depend on the day (1w, 1m and ytd move with it), so the Argentina date is part of the key.
+  // An empty or unusable series is not cached: the fetcher throws, and `cached` retries a throwing fetcher once, so the read is memoized.
+  let read: Promise<Changes | null> | undefined
+  const compute = () => (read ??= (async () => {
     const lastYear = `${Number(today.slice(0, 4)) - 1}-12-31`
     // From the earlier of the last close of the previous year and a month back (early January needs the month).
     const from = new Date(`${[lastYear, monthBefore(today)].sort()[0]}T00:00:00Z`)
     const bars: DailyBar[] = await fetchDailyBars(symbol, from, new Date(`${today}T23:59:59Z`))
     const last = bars.reduce<DailyBar | null>((a, b) => (!a || b.date > a.date ? b : a), null)
-    if (!last) return NO_CHANGES
+    if (!last || !(last.close > 0)) return null
     return {
       change1w: change(last.close, closeOnOrBefore(bars, weekBefore(today))),
       change1m: change(last.close, closeOnOrBefore(bars, monthBefore(today))),
       changeYtd: change(last.close, closeOnOrBefore(bars, lastYear)),
     }
-  })
+  })())
+  try {
+    return await cached(`insights:changes:v2:${ticker}:${today}`, CHANGES_TTL, async () => {
+      const changes = await compute()
+      if (!changes) throw new Error('no usable bars')
+      return changes
+    })
+  } catch (err) {
+    if ((await compute().catch(() => undefined)) === null) return NO_CHANGES // unusable series: nulls, not cached
+    throw err
+  }
 }
 
 async function insightOf(ticker: string, today: string): Promise<PositionInsight> {

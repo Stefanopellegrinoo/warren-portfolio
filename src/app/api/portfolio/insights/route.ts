@@ -3,14 +3,20 @@
 import { NextResponse } from 'next/server'
 import { isAuthFailure, requireUser } from '@/lib/api-auth'
 import { serverError } from '@/lib/api/errors'
+import { rateLimit, tooManyRequests } from '@/lib/rate-limit'
 import { loadInsights } from '@/lib/portfolio-insights'
 
 export const dynamic = 'force-dynamic'
+
+const LIMIT = 30
+const WINDOW_SEC = 60
 
 export async function GET() {
   const auth = await requireUser()
   if (isAuthFailure(auth)) return auth.error
   try {
+    // Fails closed: a limiter that throws is the route's normal error (each call reads Yahoo for every held ticker).
+    if (!(await rateLimit(`rl:insights:${auth.user.id}`, LIMIT, WINDOW_SEC))) return tooManyRequests(WINDOW_SEC)
     return NextResponse.json({ insights: await loadInsights(auth.supabase, auth.user.id) })
   } catch (err) {
     return serverError('API /portfolio/insights', err)

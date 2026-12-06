@@ -140,11 +140,43 @@ describe('generateFilter: parsing the model output', () => {
     ['an empty answer', ''],
     ['an empty filter (nothing to apply)', '{}'],
     ['only a label', '{"label":"Todo"}'],
+    ['only a period', '{"period":"1m"}'],
+    ['only the day period', '{"period":"day","label":"Hoy"}'],
+    ['only empty arrays', '{"kinds":[],"markets":[],"sectors":[]}'],
+    ['empty arrays, a period and a label', '{"kinds":[],"period":"ytd","label":"Todo"}'],
+    ['empty sectors and a period', '{"sectors":[],"period":"1w"}'],
   ])('%s is the fixed error, without echoing the output', async (_n, out) => {
     script(classifier('en_tema'), model(out))
     const res = await ask()
     expect(res).toEqual({ status: 'error', message: 'No pude armar ese filtro. Probá de otra forma.' })
     if (out) expect(JSON.stringify(res) + logged()).not.toContain(out)
+  })
+})
+
+describe('generateFilter: effective criteria', () => {
+  it('empty arrays count as absent and are not returned; the real criterion stays', async () => {
+    script(classifier('en_tema'), model('{"kinds":[],"markets":[],"sectors":[],"minWeightPct":0.1}'))
+    expect(await ask()).toEqual({ status: 'ok', filter: { minWeightPct: 0.1 } })
+  })
+
+  it('empty sectors do not narrow to nothing when another criterion is there', async () => {
+    script(classifier('en_tema'), model('{"sectors":[],"kinds":["cedear"]}'))
+    expect(await ask()).toEqual({ status: 'ok', filter: { kinds: ['cedear'] } })
+  })
+
+  it.each([
+    ['a change bound', '{"period":"1m","maxChangePct":-0.1}'],
+    ['a change sort', '{"period":"ytd","sort":{"key":"change","dir":"desc"}}'],
+  ])('a period with %s is a filter', async (_n, out) => {
+    script(classifier('en_tema'), model(out))
+    const res = await ask()
+    expect(res.status).toBe('ok')
+    expect(res.status === 'ok' && res.filter).toEqual(JSON.parse(out))
+  })
+
+  it('a period beside another criterion is kept', async () => {
+    script(classifier('en_tema'), model('{"period":"1w","kinds":["stock"]}'))
+    expect(await ask()).toEqual({ status: 'ok', filter: { period: '1w', kinds: ['stock'] } })
   })
 })
 
