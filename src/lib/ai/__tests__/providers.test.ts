@@ -56,6 +56,10 @@ describe('registry', () => {
       note: 'OpenCode Go está pensado para agentes de código y OpenCode monitorea el uso.',
     })
   })
+  it('only opencode-go has a plan usage endpoint (S9)', () => {
+    expect(getProvider('opencode-go')?.planUsageUrl).toBe('https://opencode.ai/inference/go/v1/usage')
+    expect(getProvider('anthropic')).not.toHaveProperty('planUsageUrl')
+  })
   it('an unknown id is undefined, and streamChat / listModels refuse it without calling out', async () => {
     expect(getProvider('nope')).toBeUndefined()
     expect(await collect(streamChat({ ...base, providerId: 'nope' }))).toEqual([{ type: 'error', message: 'Proveedor desconocido.' }])
@@ -350,6 +354,56 @@ describe('openai-compatible stream (opencode-go)', () => {
   it('done has no usage key when the provider sent none', async () => {
     fetchMock.mockResolvedValue(sseResponse(chunk({ content: 'a' }) + chunk({}, 'stop') + 'data: [DONE]\n\n'))
     expect((await run()).at(-1)).toStrictEqual({ type: 'done', stopReason: 'end' })
+  })
+
+  describe('cost on the usage chunk (S9)', () => {
+    const withUsage = (usage: object) => sseResponse(chunk({ content: 'Hola' }) + chunk({}, 'stop') + `data: ${JSON.stringify({ choices: [], usage })}\n\n` + 'data: [DONE]\n\n')
+    const tokens = { prompt_tokens: 30, completion_tokens: 12 }
+    const doneOf = async () => (await run()).at(-1)
+
+    it('usage.cost is costUsd and usage.opencode.list_cost is listCostUsd', async () => {
+      fetchMock.mockResolvedValue(withUsage({ ...tokens, cost: 0, opencode: { list_cost: 0.0123, allowance: 0.5 } }))
+      expect(await doneOf()).toEqual({ type: 'done', stopReason: 'end', usage: { inputTokens: 30, outputTokens: 12, costUsd: 0, listCostUsd: 0.0123 } })
+    })
+
+    it('each cost is read on its own', async () => {
+      fetchMock.mockResolvedValue(withUsage({ ...tokens, cost: 0.5 }))
+      expect(await doneOf()).toEqual({ type: 'done', stopReason: 'end', usage: { inputTokens: 30, outputTokens: 12, costUsd: 0.5 } })
+      fetchMock.mockResolvedValue(withUsage({ ...tokens, opencode: { list_cost: 2 } }))
+      expect(await doneOf()).toEqual({ type: 'done', stopReason: 'end', usage: { inputTokens: 30, outputTokens: 12, listCostUsd: 2 } })
+    })
+
+    it.each([
+      ['a string', '0.5'], ['a negative number', -0.01], ['null', null], ['an object', {}], ['a boolean', true],
+    ])('a cost that is %s is ignored and its key is omitted', async (_, bad) => {
+      fetchMock.mockResolvedValue(withUsage({ ...tokens, cost: bad, opencode: { list_cost: bad } }))
+      expect(await doneOf()).toStrictEqual({ type: 'done', stopReason: 'end', usage: { inputTokens: 30, outputTokens: 12 } })
+    })
+
+    it('NaN and Infinity (the JSON of which is null, or a string) are ignored too', async () => {
+      // JSON cannot carry NaN or Infinity; a provider that writes them as strings is covered above. 1e999 parses to Infinity.
+      fetchMock.mockResolvedValue(sseResponse(chunk({}, 'stop') + `data: {"choices":[],"usage":{"prompt_tokens":1,"completion_tokens":2,"cost":1e999,"opencode":{"list_cost":-1e999}}}\n\n` + 'data: [DONE]\n\n'))
+      expect(await doneOf()).toStrictEqual({ type: 'done', stopReason: 'end', usage: { inputTokens: 1, outputTokens: 2 } })
+    })
+
+    it('a malformed opencode block is ignored', async () => {
+      fetchMock.mockResolvedValue(withUsage({ ...tokens, cost: 1, opencode: 'x' }))
+      expect(await doneOf()).toEqual({ type: 'done', stopReason: 'end', usage: { inputTokens: 30, outputTokens: 12, costUsd: 1 } })
+    })
+
+    it('a cost without token counts is not a usage (nothing to record)', async () => {
+      fetchMock.mockResolvedValue(withUsage({ cost: 1 }))
+      expect(await doneOf()).toStrictEqual({ type: 'done', stopReason: 'end' })
+    })
+  })
+
+  it('the Anthropic stream never carries a cost', async () => {
+    fetchMock.mockResolvedValue(sseResponse(
+      ev('message_start', { type: 'message_start', message: { usage: { input_tokens: 4, cost: 1 } } }) +
+      ev('message_delta', { type: 'message_delta', delta: { stop_reason: 'end_turn' }, usage: { output_tokens: 2, cost: 1 } }),
+    ))
+    const done = (await collect(streamChat({ ...base, providerId: 'anthropic' }))).at(-1)
+    expect(done).toStrictEqual({ type: 'done', stopReason: 'end', usage: { inputTokens: 4, outputTokens: 2 } })
   })
 
   it('invalid tool-call JSON is still one error, even with a usage chunk after it', async () => {

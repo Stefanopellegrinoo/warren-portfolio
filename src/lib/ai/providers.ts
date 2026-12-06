@@ -16,6 +16,8 @@ export interface Provider {
   headers?: Record<string, string>
   /** Header that carries the chat id, for providers that ask for a stable session id. */
   sessionHeader?: string
+  /** GET endpoint of the plan's live usage meters (GET /api/ai/plan); only providers with a plan have one. */
+  planUsageUrl?: string
 }
 
 export const PROVIDERS: Provider[] = [
@@ -36,6 +38,7 @@ export const PROVIDERS: Provider[] = [
     // OpenCode asks other clients for their own user agent and a stable session id per conversation.
     headers: { 'User-Agent': 'warren/1.0' },
     sessionHeader: 'x-opencode-session',
+    planUsageUrl: 'https://opencode.ai/inference/go/v1/usage',
   },
 ]
 
@@ -115,6 +118,9 @@ const usageOf = (input: unknown, output: unknown): TokenUsage | undefined => {
   return i === undefined && o === undefined ? undefined : { inputTokens: i ?? 0, outputTokens: o ?? 0 }
 }
 
+/** A dollar amount the provider sent: a finite number >= 0, else undefined (strings, negatives, NaN and Infinity are ignored). */
+const money = (v: unknown): number | undefined => (typeof v === 'number' && Number.isFinite(v) && v >= 0 ? v : undefined)
+
 // Only the fields of the stream events the adapters read; anything else is ignored.
 interface AnthropicEvent {
   type?: string
@@ -132,7 +138,7 @@ interface ModelEntry {
 }
 interface OpenAIChunk {
   error?: unknown
-  usage?: { prompt_tokens?: unknown; completion_tokens?: unknown } | null
+  usage?: { prompt_tokens?: unknown; completion_tokens?: unknown; cost?: unknown; opencode?: { list_cost?: unknown } | null } | null
   choices?: {
     delta?: { content?: unknown; tool_calls?: { index: number; id?: string; function?: { name?: string; arguments?: string } }[] }
     finish_reason?: string | null
@@ -250,7 +256,15 @@ async function* openaiEvents(body: ReadableStream<Uint8Array>): AsyncGenerator<S
       if (stopReason !== undefined) break
       return yield { type: 'error', message: STREAM_ERROR }
     }
-    if (isObject(chunk.usage)) usage = usageOf(chunk.usage.prompt_tokens, chunk.usage.completion_tokens) ?? usage
+    if (isObject(chunk.usage)) {
+      const u = usageOf(chunk.usage.prompt_tokens, chunk.usage.completion_tokens)
+      if (u) {
+        // OpenCode Go reports dollars on the same chunk: usage.cost (charged) and usage.opencode.list_cost (list price).
+        const costUsd = money(chunk.usage.cost)
+        const listCostUsd = money(isObject(chunk.usage.opencode) ? chunk.usage.opencode.list_cost : undefined)
+        usage = { ...u, ...(costUsd === undefined ? {} : { costUsd }), ...(listCostUsd === undefined ? {} : { listCostUsd }) }
+      }
+    }
     const choice = chunk.choices?.[0] // a usage chunk has empty choices
     if (!choice) continue
     const delta = choice.delta ?? {}

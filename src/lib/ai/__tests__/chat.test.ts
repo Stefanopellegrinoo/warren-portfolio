@@ -3,7 +3,7 @@
 // proposal stream in the contract's event order, every step is persisted with the session client (RLS), the
 // history is rebuilt from the stored rows, the loop is bounded, and the API key never leaves the server.
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
-import type { ChatMessage, StreamEvent, ToolCall } from '../types'
+import type { ChatMessage, StreamEvent, TokenUsage, ToolCall } from '../types'
 import { argentinaDate } from '@/lib/utils'
 
 const mockStreamChat = vi.fn()
@@ -930,7 +930,7 @@ describe('token usage (S8)', () => {
     const events = await run()
     const chatId = (events[0] as unknown as { chatId: string }).chatId
     expect(usageRows()).toEqual([
-      { id: expect.any(String), user_id: USER, chat_id: chatId, provider: 'opencode-go', model: 'kimi-k3', kind: 'answer', input_tokens: 100, output_tokens: 20 },
+      { id: expect.any(String), user_id: USER, chat_id: chatId, provider: 'opencode-go', model: 'kimi-k3', kind: 'answer', input_tokens: 100, output_tokens: 20, cost_usd: null, list_cost_usd: null, cost_estimated: false },
     ])
     expect(JSON.stringify(usageRows())).not.toContain('Hola')
     expect(JSON.stringify(usageRows())).not.toContain(KEY)
@@ -988,6 +988,56 @@ describe('token usage (S8)', () => {
     await run()
     expect(usageOps().map(o => o.op)).toEqual(['insert'])
     expect(mockServiceDb).not.toHaveBeenCalled()
+  })
+
+  describe('cost (S9)', () => {
+    const costs = () => usageRows().map(r => [r.kind, r.cost_usd, r.list_cost_usd, r.cost_estimated])
+    const priced = (u: Partial<TokenUsage>): StreamEvent => ({ type: 'done', stopReason: 'end', usage: { inputTokens: 1000, outputTokens: 500, ...u } })
+
+    it('stores the cost the provider reported, not an estimate', async () => {
+      mockClassify.mockResolvedValue({ label: 'en_tema', usage: { inputTokens: 50, outputTokens: 2, costUsd: 0, listCostUsd: 0.0004 } })
+      script([text('Hola'), priced({ costUsd: 0, listCostUsd: 0.0123 })])
+      await run()
+      expect(costs()).toEqual([['classifier', 0, 0.0004, false], ['answer', 0, 0.0123, false]])
+    })
+
+    it('a provider that reported only one side stores that side and null for the other, not estimated', async () => {
+      script([text('Hola'), priced({ listCostUsd: 0.5 })])
+      await run()
+      expect(costs()).toEqual([['answer', null, 0.5, false]])
+    })
+
+    it('an Anthropic call without a reported cost is estimated from the price table: both columns, cost_estimated true', async () => {
+      // Sonnet 5.5: 2 / 10 per 1M tokens: 1000 in + 500 out = 0.002 + 0.005
+      script([text('Hola'), priced({})])
+      await run({ settings: { provider: 'anthropic', model: 'claude-sonnet-5-5', apiKey: KEY } })
+      expect(costs()).toEqual([['answer', 0.007, 0.007, true]])
+    })
+
+    it('the classifier call of an Anthropic user is estimated too', async () => {
+      mockClassify.mockResolvedValue({ label: 'en_tema', usage: { inputTokens: 1_000_000, outputTokens: 0 } })
+      script([text('Hola'), priced({})])
+      await run({ settings: { provider: 'anthropic', model: 'claude-haiku-4-5-20251001', apiKey: KEY } })
+      expect(costs()).toEqual([['classifier', 1, 1, true], ['answer', 0.0035, 0.0035, true]])
+    })
+
+    it('an Anthropic model that is not in the table stores null costs, not estimated', async () => {
+      script([text('Hola'), priced({})])
+      await run({ settings: { provider: 'anthropic', model: 'claude-future-9', apiKey: KEY } })
+      expect(costs()).toEqual([['answer', null, null, false]])
+    })
+
+    it('an OpenCode Go call that reported no cost stores null costs (never estimated from the Claude table, even for a claude-like id)', async () => {
+      script([text('Hola'), priced({})])
+      await run({ settings: { provider: 'opencode-go', model: 'claude-sonnet-5-5', apiKey: KEY } })
+      expect(costs()).toEqual([['answer', null, null, false]])
+    })
+
+    it('a reported cost wins over the table even for Anthropic', async () => {
+      script([text('Hola'), priced({ costUsd: 1, listCostUsd: 2 })])
+      await run({ settings: { provider: 'anthropic', model: 'claude-sonnet-5-5', apiKey: KEY } })
+      expect(costs()).toEqual([['answer', 1, 2, false]])
+    })
   })
 
   describe('best effort', () => {

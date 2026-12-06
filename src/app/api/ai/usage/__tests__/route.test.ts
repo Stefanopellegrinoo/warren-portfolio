@@ -40,6 +40,7 @@ const { GET } = await import('../route')
 
 // 2026-12-05 15:00 in Buenos Aires (UTC-3, no DST).
 const NOW = new Date('2026-12-05T18:00:00.000Z')
+const NO_PRICE = { costUsd: null, listCostUsd: null, estimated: false }
 const row = (over: Row = {}): Row => ({ user_id: 'u1', provider: 'anthropic', model: 'claude-x', kind: 'answer', input_tokens: 100, output_tokens: 50, created_at: '2026-12-05T18:00:00.000Z', ...over })
 
 beforeEach(() => {
@@ -73,11 +74,11 @@ describe('GET /api/ai/usage', () => {
     const res = await GET()
     expect(res.status).toBe(200)
     const body = await res.json()
-    expect(body.totals).toEqual({ questions: 0, calls: 0, inputTokens: 0, outputTokens: 0 })
+    expect(body.totals).toEqual({ questions: 0, calls: 0, inputTokens: 0, outputTokens: 0, costUsd: 0, listCostUsd: 0, estimated: false })
     expect(body.byModel).toEqual([])
     expect(body.byDay).toHaveLength(30)
-    expect(body.byDay[0]).toEqual({ date: '2026-11-06', calls: 0, inputTokens: 0, outputTokens: 0 })
-    expect(body.byDay[29]).toEqual({ date: '2026-12-05', calls: 0, inputTokens: 0, outputTokens: 0 })
+    expect(body.byDay[0]).toEqual({ date: '2026-11-06', calls: 0, inputTokens: 0, outputTokens: 0, listCostUsd: 0 })
+    expect(body.byDay[29]).toEqual({ date: '2026-12-05', calls: 0, inputTokens: 0, outputTokens: 0, listCostUsd: 0 })
     expect(body.byDay.map((d: { date: string }) => d.date)).toEqual([...body.byDay.map((d: { date: string }) => d.date)].sort())
   })
 
@@ -85,7 +86,7 @@ describe('GET /api/ai/usage', () => {
     await GET()
     expect(ops).toEqual([{
       table: 'ai_usage',
-      cols: 'provider, model, kind, input_tokens, output_tokens, created_at',
+      cols: 'provider, model, kind, input_tokens, output_tokens, cost_usd, list_cost_usd, cost_estimated, created_at',
       eq: [['user_id', 'u1']],
       gte: [['created_at', '2026-11-06T00:00:00-03:00']],
       // id breaks created_at ties, so a row never straddles two pages twice or not at all
@@ -97,8 +98,8 @@ describe('GET /api/ai/usage', () => {
   it('reads the window in pages of 1000 until a short page, so the row cap never truncates the totals', async () => {
     rows = Array.from({ length: 2500 }, (_, i) => row({ created_at: new Date(Date.parse('2026-12-05T10:00:00.000Z') + i * 1000).toISOString(), input_tokens: 2, output_tokens: 1 }))
     const body = await (await GET()).json()
-    expect(body.totals).toEqual({ questions: 0, calls: 2500, inputTokens: 5000, outputTokens: 2500 })
-    expect(body.byModel).toEqual([{ provider: 'anthropic', model: 'claude-x', calls: 2500, inputTokens: 5000, outputTokens: 2500 }])
+    expect(body.totals).toEqual({ questions: 0, calls: 2500, inputTokens: 5000, outputTokens: 2500, costUsd: 0, listCostUsd: 0, estimated: false })
+    expect(body.byModel).toEqual([{ provider: 'anthropic', model: 'claude-x', calls: 2500, inputTokens: 5000, outputTokens: 2500, costUsd: null, listCostUsd: null, estimated: false }])
     expect(ops.map(o => o.range)).toEqual([[0, 999], [1000, 1999], [2000, 2999]])
   })
 
@@ -137,7 +138,7 @@ describe('GET /api/ai/usage', () => {
       row({ user_id: 'u2', input_tokens: 9999, output_tokens: 9999 }),
     ]
     const { totals } = await (await GET()).json()
-    expect(totals).toEqual({ questions: 2, calls: 4, inputTokens: 321, outputTokens: 85 })
+    expect(totals).toEqual({ questions: 2, calls: 4, inputTokens: 321, outputTokens: 85, costUsd: 0, listCostUsd: 0, estimated: false })
   })
 
   it('byDay buckets by the Argentina date, not the UTC one', async () => {
@@ -147,8 +148,8 @@ describe('GET /api/ai/usage', () => {
       row({ created_at: '2026-12-05T03:01:00.000Z', input_tokens: 20, output_tokens: 20 }),
     ]
     const { byDay } = await (await GET()).json()
-    expect(byDay.find((d: { date: string }) => d.date === '2026-12-04')).toEqual({ date: '2026-12-04', calls: 1, inputTokens: 1, outputTokens: 1 })
-    expect(byDay.find((d: { date: string }) => d.date === '2026-12-05')).toEqual({ date: '2026-12-05', calls: 2, inputTokens: 30, outputTokens: 30 })
+    expect(byDay.find((d: { date: string }) => d.date === '2026-12-04')).toEqual({ date: '2026-12-04', calls: 1, inputTokens: 1, outputTokens: 1, listCostUsd: 0 })
+    expect(byDay.find((d: { date: string }) => d.date === '2026-12-05')).toEqual({ date: '2026-12-05', calls: 2, inputTokens: 30, outputTokens: 30, listCostUsd: 0 })
     expect(byDay.filter((d: { calls: number }) => d.calls > 0)).toHaveLength(2)
   })
 
@@ -157,7 +158,7 @@ describe('GET /api/ai/usage', () => {
     const { byDay } = await (await GET()).json()
     expect(byDay[0]).toMatchObject({ date: '2026-11-06', calls: 1 })
     expect(byDay[4]).toMatchObject({ date: '2026-11-10', calls: 1 })
-    expect(byDay[1]).toEqual({ date: '2026-11-07', calls: 0, inputTokens: 0, outputTokens: 0 })
+    expect(byDay[1]).toEqual({ date: '2026-11-07', calls: 0, inputTokens: 0, outputTokens: 0, listCostUsd: 0 })
     expect(byDay).toHaveLength(30)
   })
 
@@ -177,11 +178,74 @@ describe('GET /api/ai/usage', () => {
     ]
     const { byModel } = await (await GET()).json()
     expect(byModel).toEqual([
-      { provider: 'opencode-go', model: 'kimi-k3', calls: 2, inputTokens: 1200, outputTokens: 503 },
-      { provider: 'anthropic', model: 'big', calls: 1, inputTokens: 60, outputTokens: 40 },
-      { provider: 'anthropic', model: 'small', calls: 1, inputTokens: 10, outputTokens: 5 },
-      { provider: 'opencode-go', model: 'small', calls: 1, inputTokens: 1, outputTokens: 1 },
+      { provider: 'opencode-go', model: 'kimi-k3', calls: 2, inputTokens: 1200, outputTokens: 503, ...NO_PRICE },
+      { provider: 'anthropic', model: 'big', calls: 1, inputTokens: 60, outputTokens: 40, ...NO_PRICE },
+      { provider: 'anthropic', model: 'small', calls: 1, inputTokens: 10, outputTokens: 5, ...NO_PRICE },
+      { provider: 'opencode-go', model: 'small', calls: 1, inputTokens: 1, outputTokens: 1, ...NO_PRICE },
     ])
+  })
+
+  describe('cost (S9)', () => {
+    const priced = (over: Row = {}) => row({ cost_usd: 0, list_cost_usd: 0.5, cost_estimated: false, ...over })
+
+    it('totals sum the charged and list cost of the priced rows; byDay sums the list cost', async () => {
+      rows = [
+        priced({ cost_usd: 0.25, list_cost_usd: 1 }),
+        priced({ cost_usd: 0, list_cost_usd: 0.5, created_at: '2026-12-04T18:00:00.000Z' }),
+        row(), // no price: adds nothing
+        row({ user_id: 'u2', cost_usd: 99, list_cost_usd: 99, cost_estimated: true }),
+      ]
+      const { totals, byDay } = await (await GET()).json()
+      expect(totals).toMatchObject({ calls: 3, costUsd: 0.25, listCostUsd: 1.5, estimated: false })
+      expect(byDay.at(-1)).toMatchObject({ date: '2026-12-05', calls: 2, listCostUsd: 1 })
+      expect(byDay.at(-2)).toMatchObject({ date: '2026-12-04', calls: 1, listCostUsd: 0.5 })
+      expect(byDay.at(-3)).toMatchObject({ calls: 0, listCostUsd: 0 })
+    })
+
+    it('estimated is true when any summed row was estimated, in the totals and per model, and only there', async () => {
+      rows = [
+        priced({ provider: 'opencode-go', model: 'kimi-k3' }),
+        priced({ provider: 'anthropic', model: 'claude-sonnet-5-5', cost_usd: 0.007, list_cost_usd: 0.007, cost_estimated: true }),
+        priced({ provider: 'anthropic', model: 'claude-sonnet-5-5', cost_usd: 0.003, list_cost_usd: 0.003, cost_estimated: true }),
+      ]
+      const { totals, byModel } = await (await GET()).json()
+      expect(totals.estimated).toBe(true)
+      const by = (m: string) => byModel.find((x: { model: string }) => x.model === m)
+      expect(by('claude-sonnet-5-5')).toMatchObject({ costUsd: 0.01, listCostUsd: 0.01, estimated: true })
+      expect(by('kimi-k3')).toMatchObject({ costUsd: 0, listCostUsd: 0.5, estimated: false })
+    })
+
+    it('a model with no priced row has null costs ("sin precio"); a model with one priced row among unpriced ones has numbers', async () => {
+      rows = [
+        row({ model: 'unpriced' }), row({ model: 'unpriced' }),
+        row({ model: 'mixed' }), priced({ model: 'mixed', cost_usd: 0.1, list_cost_usd: 0.2 }),
+      ]
+      const { byModel } = await (await GET()).json()
+      expect(byModel.find((m: { model: string }) => m.model === 'unpriced')).toMatchObject({ costUsd: null, listCostUsd: null, estimated: false })
+      expect(byModel.find((m: { model: string }) => m.model === 'mixed')).toMatchObject({ costUsd: 0.1, listCostUsd: 0.2 })
+    })
+
+    it('a model priced only on the list column has a null charged cost, and the other way round', async () => {
+      rows = [row({ model: 'a', cost_usd: null, list_cost_usd: 0.4 }), row({ model: 'b', cost_usd: 0.4, list_cost_usd: null })]
+      const { byModel } = await (await GET()).json()
+      expect(byModel.find((m: { model: string }) => m.model === 'a')).toMatchObject({ costUsd: null, listCostUsd: 0.4 })
+      expect(byModel.find((m: { model: string }) => m.model === 'b')).toMatchObject({ costUsd: 0.4, listCostUsd: null })
+    })
+
+    it('sums are rounded to 6 decimals (no float noise), also when the database returns numeric as a string', async () => {
+      rows = [priced({ cost_usd: 0.1, list_cost_usd: 0.1 }), priced({ cost_usd: 0.2, list_cost_usd: '0.2' }), priced({ cost_usd: 0.0000004, list_cost_usd: 0.1234567 })]
+      const { totals, byDay, byModel } = await (await GET()).json()
+      expect(totals.costUsd).toBe(0.3)
+      expect(totals.listCostUsd).toBe(0.423457)
+      expect(byDay.at(-1).listCostUsd).toBe(0.423457)
+      expect(byModel[0]).toMatchObject({ costUsd: 0.3, listCostUsd: 0.423457 })
+    })
+
+    it('a garbage cost (negative, not numeric) counts as no price rather than corrupting the sums', async () => {
+      rows = [priced({ cost_usd: 0.1, list_cost_usd: 0.1 }), row({ cost_usd: -5, list_cost_usd: 'abc' }), row({ cost_usd: NaN, list_cost_usd: Infinity })]
+      const { totals } = await (await GET()).json()
+      expect(totals).toMatchObject({ calls: 3, costUsd: 0.1, listCostUsd: 0.1 })
+    })
   })
 
   it('the response carries exactly the contract\'s fields: no ids, no chat ids, no user ids', async () => {

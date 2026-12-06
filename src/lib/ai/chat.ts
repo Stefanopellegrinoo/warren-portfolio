@@ -6,6 +6,7 @@ import { argentinaDate } from '@/lib/utils'
 import { decryptApiKey } from './crypto'
 import { ADVICE_NOTICE, classifyMessage, REFUSAL, RETRACTION, violatesOutput, type GuardLabel } from './guard'
 import { toDataBlock, type DataBlock } from './data-block'
+import { anthropicCost } from './prices'
 import { streamChat } from './providers'
 import { AI_TOOLS, executeTool } from './tools'
 import type { ChatMessage, TokenUsage, ToolCall } from './types'
@@ -230,9 +231,16 @@ export async function* streamAssistant(o: StreamAssistantOptions): AsyncGenerato
   const recordUsage = async (kind: 'classifier' | 'answer', usage: TokenUsage | undefined) => {
     if (!usage) return
     try {
+      // Dollars (S9): what the provider reported; else, for Claude, an estimate from the public price table (charged = list);
+      // else null ("sin precio"). A reported value is never mixed with an estimate.
+      const reported = usage.costUsd !== undefined || usage.listCostUsd !== undefined
+      const estimate = !reported && settings.provider === 'anthropic' ? anthropicCost(settings.model, usage.inputTokens, usage.outputTokens) : null
       const { error } = await supabase.from('ai_usage').insert({
         user_id: userId, chat_id: chatId, provider: settings.provider, model: settings.model, kind,
         input_tokens: usage.inputTokens, output_tokens: usage.outputTokens,
+        cost_usd: reported ? usage.costUsd ?? null : estimate,
+        list_cost_usd: reported ? usage.listCostUsd ?? null : estimate,
+        cost_estimated: estimate !== null,
       })
       if (error) throw error
     } catch {

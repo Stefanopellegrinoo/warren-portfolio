@@ -28,6 +28,10 @@ export type StopReason = 'end' | 'tool_use' | 'max_tokens' | 'other'
 export interface TokenUsage {
   inputTokens: number
   outputTokens: number
+  /** Dollars charged for the call, as the provider reported it (OpenCode Go: 0 inside the plan). Omitted when not reported (S9). */
+  costUsd?: number
+  /** Dollars at the model's list price, as the provider reported it. Omitted when not reported (S9). */
+  listCostUsd?: number
 }
 
 /** What a provider stream yields, in order: text and tool calls, then exactly one done or error. */

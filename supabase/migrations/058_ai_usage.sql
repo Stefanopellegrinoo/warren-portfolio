@@ -7,6 +7,9 @@
 --   update or delete grant, so a row never changes; a row may point only at a chat of its own user (or none), so
 --   nobody attaches usage to another user's chat or probes chat ids; rows go with the user through the cascade. A user can insert
 --   made-up rows for themselves, which only skews their own stats. `anon` gets nothing.
+-- S9 (odd/tasks/ai-experience.md): the dollars of each call. cost_usd is what was charged (OpenCode Go: usually 0 inside
+--   the plan) and list_cost_usd the value at the model's list price; both are null when the call has no price.
+--   cost_estimated marks values computed from Anthropic's public prices instead of reported by the provider.
 -- Proof: scripts/ai-usage-rls-proof.sh (throwaway Docker postgres).
 -- Rollback: drop table public.ai_usage;
 
@@ -24,6 +27,11 @@ create table if not exists public.ai_usage (
     check (input_tokens >= 0),
   output_tokens int not null constraint ai_usage_output_tokens_check
     check (output_tokens >= 0),
+  cost_usd numeric(12,6) constraint ai_usage_cost_usd_check
+    check (cost_usd >= 0),
+  list_cost_usd numeric(12,6) constraint ai_usage_list_cost_usd_check
+    check (list_cost_usd >= 0),
+  cost_estimated boolean not null default false,
   created_at timestamptz not null default now()
 );
 
