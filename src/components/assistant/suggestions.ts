@@ -12,6 +12,11 @@ export function assetTicker(pathname: string): string | undefined {
   try { return decodeURIComponent(asset[1]) } catch { return asset[1] }
 }
 
+/** The ISIN of an ON page (`/ons/ARYPF0000012`), undefined elsewhere: `/ons/mi-cartera` and `/ons/carteras` are not ONs. */
+export function onIsin(pathname: string): string | undefined {
+  return pathname.match(/^\/ons\/([A-Za-z]{2}[A-Za-z0-9]{9}\d)(?:[/?#]|$)/)?.[1].toUpperCase()
+}
+
 /** The page as the context line names it: the asset's ticker, the menu entry, or "esta página". */
 export function pageLabel(pathname: string): { text: string; known: boolean } {
   const ticker = assetTicker(pathname)
@@ -32,6 +37,7 @@ export function suggestionsFor(pathname: string, chartSymbol: string): string[] 
     const t = short(ticker)
     return [howIsTicker(ticker), `¿Qué alertas tengo para ${t}?`, `Avisame si ${t} cae 5%`]
   }
+  if (onIsin(pathname)) return ['¿Cómo viene esta ON?', '¿Qué riesgo tiene esta ON?', '¿Qué TIR tiene esta ON?']
   if (pathname.startsWith('/trading')) {
     const t = chartSymbol ? short(chartSymbol) : ''
     return ['¿Qué alertas tengo cerca de este precio?', ...(t ? [howIsTicker(chartSymbol), `Avisame si ${t} cae 5%`] : [])]

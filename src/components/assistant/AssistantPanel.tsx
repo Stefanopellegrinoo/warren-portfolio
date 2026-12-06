@@ -15,7 +15,7 @@ import { AdviceNote, Mark, Notice, Sources, ToolSteps, type Step } from './Assis
 import { clearAssistantQuestion, setAssistantBusy, useAssistantQuestion } from './open-state'
 import RichText from './RichText'
 import { createSseParser } from './sse'
-import { assetTicker, pageLabel, suggestionsFor } from './suggestions'
+import { assetTicker, onIsin, pageLabel, suggestionsFor } from './suggestions'
 
 // odd/tasks/ai-assistant.md S3, S5, S6 and odd/tasks/ai-experience.md T2c: the assistant beside every page of the shell.
 // 1200 px and up it is a column of the shell grid that pushes the page; under that a sheet with a scrim (a side sheet from
@@ -59,12 +59,14 @@ const TOOL_STATUS: Record<string, string> = {
   get_closed_trades: 'Revisando tus operaciones cerradas…',
   get_price_alerts: 'Revisando tus alertas…',
   propose_price_alert: 'Armando una alerta…',
+  get_fundamentals: 'Leyendo el balance…',
+  get_on_details: 'Leyendo la ON…',
 }
 const toolStatus = (name: string) => TOOL_STATUS[name] ?? 'Consultando tus datos…'
 
-/** What the page tells the model: the path, the asset page's ticker and (on Gráficos) the chart's symbol. */
+/** What the page tells the model: the path, the asset page's ticker (an ON page's ISIN) and (on Gráficos) the chart's symbol. */
 function contextOf(pathname: string, chartSymbol: string) {
-  const ticker = assetTicker(pathname)
+  const ticker = assetTicker(pathname) ?? onIsin(pathname)
   return {
     path: pathname,
     ...(ticker && { ticker }),

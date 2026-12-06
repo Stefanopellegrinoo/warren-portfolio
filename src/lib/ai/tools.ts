@@ -6,6 +6,10 @@ import { loadPositionsPayload } from '@/lib/positions-payload'
 import { loadSplits } from '@/lib/stock-splits'
 import { afterSplits } from '@/lib/after-splits'
 import { argentinaDate } from '@/lib/utils'
+import { getAssetPage } from '@/lib/fundamentals/service'
+import { businessAnswer, healthAnswer, priceAnswer, sectorName } from '@/lib/fundamentals/summary'
+import { peersMedian } from '@/lib/fundamentals/metrics'
+import { loadOnAnalyses } from '@/lib/on-catalog'
 import { ALERT_LINES, ALERT_OPERATORS, ALERT_TIMEFRAMES, parseAlertCreate } from '@/lib/chart/alert-condition'
 import type { ToolContext, ToolDef } from './types'
 
@@ -24,6 +28,19 @@ const UNKNOWN_TOOL = { error: 'Herramienta desconocida.' }
 const TRANSACTION_COLUMNS = 'date, ticker, operation, quantity, price, commission, total, notes, asset_type, moneda, trade_currency, trade_quantity, trade_price, trade_commission, cedear_ratio, fx_mep, fx_ccl, needs_review, review_note'
 const ALERT_COLUMNS = 'ticker, type, operator, value, name, status, source, target, timeframe, periods, created_at, triggered_at'
 const READ_FAILED = { error: 'No pude leer ese dato.' }
+const ON_NOT_FOUND = { error: 'No encontré esa ON en el catálogo.' }
+// get_fundamentals passes on third party text (name, sector, the answers' fixed sentences): clipped.
+const MAX_TEXT = 100
+const MAX_SENTENCE = 400
+const SCHEDULE_ROWS = 6
+// As summary.ts: a median of peers needs at least two of them with the number.
+const MIN_PEERS = 2
+const ISIN = /^[A-Z]{2}[A-Z0-9]{9}\d$/
+// The key metrics get_fundamentals returns, by their id in the asset page's catalog.
+const FUNDAMENTALS_METRICS = {
+  pe: 'pe', ps: 'ps', ev_ebitda: 'evEbitda', roe: 'roe', gross_margin: 'grossMargin', operating_margin: 'operatingMargin',
+  net_margin: 'netMargin', revenue_growth: 'revenueGrowth', debt_to_equity: 'debtToEquity', current_ratio: 'currentRatio', fcf_per_share: 'fcfPerShare',
+} as const
 
 const ticker = z.string().trim().min(1).max(40)
 const limit = z.number().int().min(1).max(MAX_ROWS).default(DEFAULT_ROWS)
@@ -35,6 +52,8 @@ const quotesInput = z.object({
 const transactionsInput = z.object({ ticker: ticker.optional(), limit, offset: z.number().int().min(0).default(0) })
 const closedInput = z.object({ ticker: ticker.optional(), limit })
 const alertsInput = z.object({ ticker: ticker.optional() })
+const fundamentalsInput = z.object({ ticker })
+const onInput = z.object({ ticker_or_isin: ticker.transform(t => t.toUpperCase()) })
 
 const tickerProp = { type: 'string', description: 'Ticker as the app shows it, e.g. AAPL, BCBA:GGAL, ONA.' }
 const limitProp = { type: 'integer', minimum: 1, maximum: MAX_ROWS, default: DEFAULT_ROWS, description: 'Rows to return.' }
@@ -128,6 +147,36 @@ export const AI_TOOLS: ToolDef[] = [
       required: ['ticker', 'name', 'operator'],
     },
   },
+  {
+    name: 'get_fundamentals',
+    description:
+      "The company's financial statements reading, as the asset page (/activo/[ticker]) shows it: use it for questions about debt, margins, growth, valuation or health of a company. " +
+      'Returns { ticker, name, sector, price_currency, metrics, answers, peers_median }, or { ticker, name, unavailable: true } when the asset has no statements (ETF, coin, unsupported market). ' +
+      'metrics.*: { value, as_of } where as_of is the date of the latest statements the value is built on (YYYY-MM-DD) and value is null when it cannot be computed. ' +
+      'pe, ps, ev_ebitda, debt_to_equity and current_ratio are ratios (times, 1.5 = 1.5x). ' +
+      'roe, gross_margin, operating_margin, net_margin and revenue_growth (12 months) are in percent units (12.5 means 12.5%), NOT fractions, unlike the portfolio tools. ' +
+      'fcf_per_share is free cash flow of the last 12 months in USD per share. All amounts are in USD, converted at each period end; price_currency is the currency of the listing quote. ' +
+      'answers.business, answers.price and answers.health (debt, liquidity, free cash flow) are Warren\'s fixed readings { tone (ok, neutral, warn, bad, or null), label, text }: tone is a fact reading, not advice. ' +
+      'peers_median: the median P/E and price/sales of similar companies { pe, ps, count } (null with fewer than 2 peers).',
+    inputSchema: { type: 'object', properties: { ticker: tickerProp }, required: ['ticker'] },
+  },
+  {
+    name: 'get_on_details',
+    description:
+      'One corporate bond (ON, obligación negociable) as the ON page (/ons/[isin]) shows it, computed by Warren: use it for questions about its yield, duration, parity, risk or payments. ' +
+      'Returns { isin, ticker, issuer, currency, maturity_date, status, price, tir_pct, modified_duration_years, parity_pct, current_yield_pct, spread_bp, next_payment, schedule, as_of }. ' +
+      'price is the market price per 100 nominal in USD (null without a usable price). ' +
+      'tir_pct (yield to maturity), parity_pct and current_yield_pct are in percent units (8.1 means 8.1%), NOT fractions; spread_bp is basis points over the sovereign curve; ' +
+      'modified_duration_years is in years. Each is null when it cannot be computed (status says why: ok, no-price, floating, no-yield). ' +
+      'next_payment is { date, amount_pct } with amount_pct as percent of the original nominal (coupon + amortization), or null. ' +
+      'schedule is the next 6 payments { date, pay_date, coupon_pct, amort_pct, residual_before_pct }, all percent of nominal (coupon_pct is null for floating rate). ' +
+      'currency names the payment currency (USD MEP, USD cable, ARS...). Accepts an ISIN or the ON ticker (e.g. YMCJO).',
+    inputSchema: {
+      type: 'object',
+      properties: { ticker_or_isin: { type: 'string', description: 'ISIN (e.g. ARYPF0000012) or ON ticker as the app shows it.' } },
+      required: ['ticker_or_isin'],
+    },
+  },
 ]
 
 /** A short Spanish reason from the first zod issue: which field is wrong. */
@@ -208,6 +257,61 @@ function proposeAlert(input: unknown) {
   return parsed.ok ? { valid: true, alert: parsed.data } : { valid: false, error: parsed.error }
 }
 
+const round = (x: number | null, d = 2) => (x === null ? null : Math.round(x * 10 ** d) / 10 ** d)
+const clip = (t: string, n: number) => t.slice(0, n)
+
+/** A compact reading of the asset page: the numbers of the page itself, no raw statements, no news, no free text but name and sector. */
+async function getFundamentals(raw: string) {
+  const page = await getAssetPage(raw)
+  const m = page.metrics
+  if (!m) return { ticker: page.ticker, name: clip(page.name, MAX_TEXT), unavailable: true }
+  const answer = ({ tone, label, text }: ReturnType<typeof businessAnswer>) => ({ tone, label, text: clip(text, MAX_SENTENCE) })
+  // The median priceAnswer compares against: of the peers that have the number, with at least two.
+  const median = (id: 'pe' | 'ps') => {
+    const values = page.peers.map(p => p.today[id]).filter((v): v is number => v !== null)
+    return { value: values.length >= MIN_PEERS ? round(peersMedian(values)) : null, count: values.length }
+  }
+  const pe = median('pe')
+  return {
+    ticker: page.ticker,
+    name: clip(page.name, MAX_TEXT),
+    sector: page.profile?.sector ? clip(sectorName(page.profile.sector), MAX_TEXT) : null,
+    price_currency: page.currency,
+    metrics: Object.fromEntries(Object.entries(FUNDAMENTALS_METRICS).map(([key, id]) => [key, { value: round(m[id].today), as_of: m[id].asOf }])),
+    answers: { business: answer(businessAnswer(page)), price: answer(priceAnswer(page)), health: answer(healthAnswer(page)) },
+    peers_median: { pe: pe.value, ps: median('ps').value, count: pe.count },
+  }
+}
+
+/** One ON from the catalog, by ISIN (scoped read) or by ticker (the whole catalog, the same read as the ON list). */
+async function getOnDetails({ supabase }: ToolContext, id: string) {
+  const { analyses } = await loadOnAnalyses(supabase, ISIN.test(id) ? { isin: id } : {})
+  const found = analyses.find(a => a.row.isin === id || [a.row.tickerO, a.row.tickerD].includes(id))
+  if (!found) return ON_NOT_FOUND
+  const { row, detail } = found
+  // The schedule from the next payment on: flows already paid are not "next".
+  const from = detail.schedule.findIndex(s => s.payDate === row.nextPayDate)
+  return {
+    isin: row.isin,
+    ticker: row.tickerO,
+    issuer: row.issuer,
+    currency: row.currencyLabel,
+    maturity_date: row.maturityDate,
+    status: row.status,
+    price: round(row.price),
+    tir_pct: round(row.ytmPct),
+    modified_duration_years: round(row.mdYears),
+    parity_pct: round(row.paridadPct),
+    current_yield_pct: round(row.currentYieldPct),
+    spread_bp: round(row.spreadBp, 0),
+    next_payment: row.nextPayDate === null ? null : { date: row.nextPayDate, amount_pct: round(row.nextPayAmountPct) },
+    schedule: from < 0 ? [] : detail.schedule.slice(from, from + SCHEDULE_ROWS).map(s => ({
+      date: s.date, pay_date: s.payDate, coupon_pct: round(s.couponPct), amort_pct: round(s.amortPct), residual_before_pct: round(s.residualBeforePct),
+    })),
+    as_of: found.detail.asOf,
+  }
+}
+
 /** Runs one tool; never throws. The result is JSON-serializable. */
 export async function executeTool(name: string, input: unknown, ctx: ToolContext): Promise<unknown> {
   try {
@@ -235,6 +339,14 @@ export async function executeTool(name: string, input: unknown, ctx: ToolContext
       }
       case 'propose_price_alert':
         return proposeAlert(input)
+      case 'get_fundamentals': {
+        const p = fundamentalsInput.safeParse(input)
+        return p.success ? await getFundamentals(p.data.ticker) : invalid(p.error)
+      }
+      case 'get_on_details': {
+        const p = onInput.safeParse(input)
+        return p.success ? await getOnDetails(ctx, p.data.ticker_or_isin) : invalid(p.error)
+      }
       default:
         return UNKNOWN_TOOL
     }
