@@ -224,6 +224,41 @@ describe('GET /api/ai/summary', () => {
     expect(logged()).not.toContain(KEY)
   })
 
+  it('a rate limiter that is down is { status: error } with a fixed log line: no model call, nothing stored, no detail logged', async () => {
+    mockRateLimit.mockRejectedValue(new Error(`redis down at ${KEY}`))
+    const res = await GET()
+    expect(res.status).toBe(200)
+    expect(await res.json()).toEqual({ status: 'error', message: 'No pudimos armar el resumen de hoy. Probá de nuevo en un rato.' })
+    expect(mockStreamChat).not.toHaveBeenCalled()
+    expect(summaries).toEqual([])
+    expect(logs[3].mock.calls).toEqual([['[API /ai/summary] rate limiter failed']])
+    expect(logged()).not.toContain('redis down')
+  })
+
+  it('a failure while generating logs the error\'s name with the fixed line, never its message', async () => {
+    for (const make of [() => new TypeError(`fetch failed for ${KEY}`), () => new DOMException(`aborted ${KEY}`, 'AbortError')]) {
+      logs[3].mockClear()
+      mockStreamChat.mockImplementation(async function* () { throw make() })
+      await GET()
+      const name = make().name
+      expect(logs[3].mock.calls).toEqual([[`[API /ai/summary] generation failed: ${name}`]])
+      expect(logged()).not.toContain(KEY)
+    }
+  })
+
+  it('the day is read once: a clock that crosses midnight during the request stores and prompts the same day', async () => {
+    vi.useFakeTimers({ toFake: ['Date'] })
+    vi.setSystemTime(new Date('2026-12-03T02:59:30Z')) // 23:59:30 of 2/12 in Argentina
+    mockRateLimit.mockImplementation(async () => { vi.setSystemTime(new Date('2026-12-03T03:00:30Z')); return true }) // midnight passes
+    reply(text('- uno'), done)
+    const body = await (await GET()).json()
+    expect(body.summary.day).toBe('2026-12-02')
+    expect(ops.find(o => o.op === 'upsert')!.payload).toMatchObject({ day: '2026-12-02' })
+    expect(mockPayload).toHaveBeenCalledWith(expect.anything(), 'u1', '2026-12-02')
+    const sent = mockStreamChat.mock.calls[0][0].messages[0].content as string
+    expect(sent).toContain('"date":"2026-12-02"')
+  })
+
   it('a thrown failure while generating is { status: error } and no log carries the key', async () => {
     mockStreamChat.mockImplementation(async function* () { throw new Error(`socket closed for ${KEY}`) })
     const body = await (await GET()).json()
