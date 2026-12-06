@@ -297,10 +297,27 @@ describe('get_on_details', () => {
     expect(r.isin).toBe(ISIN)
   })
 
-  it('keeps nulls for what Warren cannot compute (no price) and has no schedule without a next payment', async () => {
+  // The future flows are known without a price: the schedule starts at the first payment after the data's date,
+  // not at an exact nextPayDate match (review-eab02c2a96eb3c7b R3-001).
+  it('keeps nulls for what Warren cannot compute (no price) but still lists the flows after the data date', async () => {
     h.loadOnAnalyses.mockResolvedValue(catalog([onAnalysis({ status: 'no-price', price: null, ytmPct: null, mdYears: null, paridadPct: null, currentYieldPct: null, spreadBp: null, nextPayDate: null, nextPayAmountPct: null })]))
     const r: any = await executeTool('get_on_details', { ticker_or_isin: ISIN }, idle())
-    expect(r).toMatchObject({ status: 'no-price', price: null, tir_pct: null, modified_duration_years: null, spread_bp: null, next_payment: null, schedule: [] })
+    expect(r).toMatchObject({ status: 'no-price', price: null, tir_pct: null, modified_duration_years: null, spread_bp: null, next_payment: null })
+    // No nextPayDate: the first flow after the data date (2026-12-05) is 2027-01-03.
+    expect(r.schedule.map((s: any) => s.pay_date)).toEqual(['2027-01-03', '2027-02-03', '2027-03-03', '2027-04-03', '2027-05-03', '2027-06-03'])
+  })
+
+  it('does not lose the schedule when nextPayDate is formatted differently from the schedule', async () => {
+    h.loadOnAnalyses.mockResolvedValue(catalog([onAnalysis({ nextPayDate: '2027-02-04' })]))
+    const r: any = await executeTool('get_on_details', { ticker_or_isin: ISIN }, idle())
+    expect(r.schedule[0].pay_date).toBe('2027-01-03') // no exact match: from the data date
+    expect(r.schedule).toHaveLength(6)
+  })
+
+  it('clips the issuer like the other third-party text', async () => {
+    h.loadOnAnalyses.mockResolvedValue(catalog([onAnalysis({ issuer: 'X'.repeat(500) })]))
+    const r: any = await executeTool('get_on_details', { ticker_or_isin: ISIN }, idle())
+    expect(r.issuer.length).toBeLessThanOrEqual(100)
   })
 
   it('says an unknown ON is not found, rejects a missing input and answers a generic error when the catalog fails', async () => {

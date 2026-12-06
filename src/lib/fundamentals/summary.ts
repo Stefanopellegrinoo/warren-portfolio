@@ -146,8 +146,8 @@ const grade = (x: number, { ok, bad }: { ok: number; bad: number }, higher = fal
  * "¿Está sana?": debt / equity, current ratio, free cash flow of the last 12 months and net debt / EBITDA,
  * from the page's own "hoy" values; an indicator it lacks is left out. Net debt / EBITDA is
  * (debt − cash) / EBITDA over the per-share rows, whose units cancel, and needs a positive EBITDA. The tone
- * is the worst indicator's (ok, warn or bad) and the sentence names the worst two. Banks and insurers skip
- * debt and liquidity: the card says so and points to ROE.
+ * is the worst indicator's (ok, warn or bad) and the sentence names the worst two. Banks and insurers (by
+ * industry) skip all four indicators, cash flow included: the card says so and points to ROE.
  */
 export function healthAnswer(page: AssetPage): Answer {
   const m = page.metrics
@@ -175,7 +175,7 @@ export function healthAnswer(page: AssetPage): Answer {
   if (!financial && debt !== null && cash !== null && ebitda !== null && ebitda > 0) {
     const x = (debt - cash) / ebitda
     const level = grade(x, HEALTH.netDebt)
-    found.push({ level, label: { ok: 'Deuda neta baja', warn: 'Deuda neta media', bad: 'Deuda neta alta' }[level], phrase: x <= 0 ? 'tiene más caja que deuda' : `su deuda neta equivale a ${n(x)} veces su EBITDA` })
+    found.push({ level, label: { ok: 'Deuda neta baja', warn: 'Deuda neta media', bad: 'Deuda neta alta' }[level], phrase: x < 0 ? 'tiene más caja que deuda' : x === 0 ? 'tiene tanta caja como deuda' : `su deuda neta equivale a ${n(x)} veces su EBITDA` })
   }
 
   const roe = m.roe.today
