@@ -55,6 +55,10 @@ Every new use keeps the guardrails (`odd/tasks/ai-guardrails.md`): user-typed te
 | T6 | S3, S5 | writer (branch `feat/ai-uses`, stacked on PR #76) | done (L19) | commits 7212c6d, 9a81478, 9aff3d4, 59eddde |
 | T7 | S4 | daily summary: design (above), then writer | done (L20) | commits 0e0bb24..2bc61c3, 0166aac, 45ffacf; review `review-342d9f455656a9de` |
 | T8 | S6 | search: sector and period data, then the filter | done (L21) | commits 7415a13, 7a04355, 257684c, 125a0ea, 9ac9657, a6d94bc; review `review-1d611036dd9129e5` |
+| T9a | S10 | writer, parallel with T9c | pending | |
+| T9c | S12 | writer, parallel with T9a | pending | |
+| T9b | S11 | writer, after T9a | pending | |
+| T9d | S13 | writer, after T9b | pending | |
 
 ### T2 design (parent, binding for the writers)
 
@@ -333,6 +337,65 @@ Owner (L18): "Sí, sector y variación por período (recomendado)". The model ne
 - The filter is not persisted.
 - Warren tokens only, works at 390px, verified visually.
 
+### Asset page design, T9 (parent, binding for the writers)
+
+Recon (L23): the asset page already computes a lot without AI, and T9 reuses it.
+
+- Resumen tab: `AnswerCard` "¿Le va bien?" (`businessAnswer`, growth + net margin) and "¿Está cara?" (`priceAnswer`, P/E vs TradingView peers and its own 5-year median) in `src/lib/fundamentals/summary.ts`.
+- Números: 49 metrics with history and `asOf`, plus the full statements.
+- ONs: `src/lib/on-analytics.ts` has TIR, duration, parity, spread and the schedule.
+
+Missing:
+
+- no health reading of debt, liquidity or cash;
+- no AI analysis;
+- the chat gets only `{ path, ticker }`;
+- an ON's issuer is free text, linked to no company.
+
+**T9a, "¿Está sana?" without AI (S10).** `healthAnswer(metrics, statements, sector)` in `summary.ts` is a third `AnswerCard` on the Resumen tab, with the same tone scale (`ok | neutral | warn | bad`) and one fixed sentence. Its thresholds are named constants:
+
+| Indicator | Bien | Ojo | Mal |
+|---|---|---|---|
+| Debt / equity | ≤ 1 | 1 to 2 | > 2 |
+| Current ratio | ≥ 1.5 | 1 to 1.5 | < 1 |
+| Free cash flow, trailing 12 months | > 0 | | ≤ 0 |
+| Net debt / EBITDA, when both exist | ≤ 2 | 2 to 4 | > 4 |
+
+- The overall tone is the worst indicator's. The sentence names the worst one or two in plain Spanish, for example "Debe 2,3 veces su patrimonio y no genera caja libre".
+- Financial-sector companies (banks, insurers) skip debt and liquidity. Their card says those indicators do not apply to banks and points to ROE.
+- A missing indicator is left out. With none left the card says "Sin datos suficientes".
+- The card has the same "¿Qué mira?" fixed text style as the other two. Tests pin every threshold edge.
+
+**T9b, "Analizar con IA" (S11).** It is on request only.
+
+- Migration 061 creates `ai_asset_analyses`: `user_id`, `ticker`, `as_of date` (the fundamentals' latest statement period), `text` (1–4000 characters), `provider`, `model`, `created_at`, with `unique (user_id, ticker, as_of)`. RLS is owner-only, select and insert. It has an RLS proof.
+- `GET /api/ai/asset-analysis?ticker=` returns the stored analysis for the current `as_of`, or `{ status: 'none' }`. It never generates.
+- `POST /api/ai/asset-analysis` with `{ ticker }` generates one:
+  - rate limit 5 per 60 seconds;
+  - one model call over a compact block (the key metrics with `asOf`, three years of revenue, net income and FCF, the three `AnswerCard` results, the peer medians, and the user's position in that ticker if any);
+  - a fixed instruction: "fortalezas, riesgos, qué mirar en el próximo balance", 4 to 6 bullets, no buy or sell advice (the advice notice applies), amounts with their currency;
+  - the output rail;
+  - usage recorded.
+- A new `as_of` means a new balance, so the analysis can be regenerated.
+- UI: a card at the end of the Resumen tab. Before any analysis it shows the button "Analizar con IA" and the line "Usa tu asistente y tu cuota". After, it shows the text (`RichText`), "Basado en el balance al <fecha>" and "Preguntar más" (`askAssistant`). A newer `as_of` shows "Hay un balance nuevo" and the button again.
+
+**T9c, the chat knows the asset page (S12).**
+
+- New read tools in `src/lib/ai/tools.ts`:
+  - `get_fundamentals(ticker)`: a compact subset from `getAssetPage` (key metrics with `asOf`, the three `AnswerCard` results, sector);
+  - `get_on_details(ticker_or_isin)`: from `loadOnAnalyses` (TIR, duration, parity, spread, next payment, the schedule's next 6 rows, issuer).
+- Both get `TOOL_STATUS` strings.
+- `contextOf` and `suggestions.ts` recognise `/ons/[isin]`. The system prompt says that when an asset is open it should use these tools for questions about it.
+
+**T9d, ONs (S13).**
+
+- `src/lib/on-issuers.ts` is a curated map from issuer names to the listed company's ticker, for the main listed issuers (YPF, Pampa, TGS, Telecom, Galicia, Macro, Central Puerto, Edenor, Loma Negra, Aluar, Transener, Arcor if listed), with a `ponytail:` note: a curated list, extend it when an issuer is missing.
+- When mapped, the ON page gets an "Emisor" card: the same `healthAnswer` over that company's fundamentals and a link to its asset page.
+- When not mapped, the card says "No tenemos los balances de este emisor".
+- The ON page also gets "Analizar con IA", the T9b infrastructure with `ticker` set to the ISIN. Its block holds the ON metrics and, when mapped, the issuer's health and key metrics.
+
+Order: T9a and T9c run in parallel (disjoint surfaces), then T9b, then T9d. Every UI part is checked visually.
+
 ## Log
 
 - L1 (2026-12-05, user): "bien, este fue el primer paso recien. Ahora tenemos que mejorar el uso de la ia en la app, tambien quiero mejorar la UI de todo de la ia, quedio muy medio pelo, asi nomas lo hciiste."
@@ -560,3 +623,8 @@ Owner (L18): "Sí, sector y variación por período (recomendado)". The model ne
 - L22 (2026-12-06, user) After the phase B report the owner wrote: "no banque que este en cada dato, pense que linibas a poner mas en la ficha de ons y acciomes para ayudar al usuario a entender el balance, podwr analizar bien la accion". Then: "banca mabdame decuekta eso, lo unico es que hay datos que se pueden responder sin la ia, la ia mo va para todo, seamos inteligiemtes con esti".
   - Answers: all four asset-page options (S10–S13); "Explicar" removed everywhere (S5 withdrawn).
   - Principle for this phase: what Warren can compute deterministically is computed, with fixed explanations and no model call. The model only interprets, and only on request.
+- L23 (2026-12-06) "Explicar" removed (2263d86).
+  - The writer restored ValueSection, KpiCard, DetailedStats and the statistics page to their pre-T6 state. The parent deleted the six explain-only files (`ExplainButton.tsx`, `lib/ai/explain.ts`, three explain tests, `KpiCard.test.tsx`) after confirming no other user.
+  - `askAssistant` and "Preguntar a Warren" stay.
+  - Checks: type-check 0; 118 files / 1680 tests in components, statistics, dashboard, AI and resumen; no trace of "Explicar" remains.
+  - Recon of the asset pages (explorer) is summarised in the T9 design.
