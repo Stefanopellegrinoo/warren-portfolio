@@ -72,9 +72,12 @@ function toFilter(out: string, sectors: string[], canary: string): HoldingsFilte
   }
   const parsed = holdingsFilterSchema.safeParse(raw)
   if (!parsed.success) return null
-  const { sectors: asked, label, ...rest } = parsed.data
+  const { kinds, markets, sectors: asked, label, ...rest } = parsed.data
   const filter: HoldingsFilter = { ...rest }
-  if (asked) {
+  // An empty list is "not asked", never "nothing": it is dropped, not returned.
+  if (kinds?.length) filter.kinds = kinds
+  if (markets?.length) filter.markets = markets
+  if (asked?.length) {
     const held = new Map(sectors.map(s => [s.toLowerCase(), s]))
     const known = [...new Set(asked.flatMap(s => held.get(s.toLowerCase()) ?? []))]
     // Asked for sectors and holding none of them: narrowing to nothing is not "everything", so no filter.
@@ -82,8 +85,8 @@ function toFilter(out: string, sectors: string[], canary: string): HoldingsFilte
     filter.sectors = known
   }
   if (label && !violatesOutput(label, canary)) filter.label = label
-  // A label alone filters nothing.
-  return Object.keys(filter).some(k => k !== 'label') ? filter : null
+  // A label, or a period with no change bound and no change sort, filters nothing.
+  return Object.keys(filter).some(k => k !== 'label' && k !== 'period') ? filter : null
 }
 
 export interface GenerateFilterOptions {

@@ -73,7 +73,7 @@ describe('loadInsights', () => {
     await loadInsights(SB, 'u1', TODAY)
     expect(Object.fromEntries(ttls)).toEqual({
       'insights:sector:v1:AAPL': 7 * 86_400,
-      'insights:changes:v1:AAPL': 6 * 3600,
+      [`insights:changes:v2:AAPL:${TODAY}`]: 6 * 3600,
     })
     await loadInsights(SB, 'u1', TODAY) // second call: both come from the cache
     expect(mockProfile).toHaveBeenCalledTimes(1)
@@ -117,6 +117,33 @@ describe('loadInsights', () => {
     mockBars.mockResolvedValue([])
     const [i] = await loadInsights(SB, 'u1', TODAY)
     expect(i).toEqual({ ticker: 'AAPL', sector: 'Tecnología', change1w: null, change1m: null, changeYtd: null })
+  })
+
+  it('an empty or unusable series is not cached: the next call reads Yahoo again', async () => {
+    mockBars.mockResolvedValue([])
+    await loadInsights(SB, 'u1', TODAY)
+    expect([...store.keys()].some(k => k.startsWith('insights:changes:'))).toBe(false)
+    expect(mockBars).toHaveBeenCalledTimes(1) // one Yahoo read per call, not a retry
+    mockBars.mockResolvedValue([{ date: '2026-12-04', close: 0 }])
+    const [zero] = await loadInsights(SB, 'u1', TODAY)
+    expect([zero.change1w, zero.change1m, zero.changeYtd]).toEqual([null, null, null])
+    expect([...store.keys()].some(k => k.startsWith('insights:changes:'))).toBe(false)
+    mockBars.mockResolvedValue(BARS)
+    expect((await loadInsights(SB, 'u1', TODAY))[0].changeYtd).toBeCloseTo(0.32, 6) // recovers at once
+  })
+
+  it('the changes of one Argentina date are never served on another (rollover, New Year)', async () => {
+    await loadInsights(SB, 'u1', TODAY)
+    mockBars.mockResolvedValue([
+      { date: '2026-12-31', close: 200 }, // the new year's base
+      { date: '2027-01-04', close: 220 },
+    ])
+    const [next] = await loadInsights(SB, 'u1', '2027-01-04')
+    expect(mockBars).toHaveBeenCalledTimes(2)
+    expect(next.changeYtd).toBeCloseTo(0.1, 6)
+    expect(next.changeYtd).not.toBeCloseTo(0.32, 6)
+    expect(store.has(`insights:changes:v2:AAPL:${TODAY}`)).toBe(true)
+    expect(store.has('insights:changes:v2:AAPL:2027-01-04')).toBe(true)
   })
 
   it('ONs are "Renta fija (ON)" with null changes and no Yahoo call', async () => {
