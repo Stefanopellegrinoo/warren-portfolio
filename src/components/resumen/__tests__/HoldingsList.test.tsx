@@ -24,6 +24,12 @@ describe('HoldingsList', () => {
     expect(cedears).not.toContain('>DUK<')
   })
 
+  it('a BCBA: ticker keeps its text and may wrap after the colon, so it never runs into the name', () => {
+    const local = renderToStaticMarkup(<HoldingsList rows={[row({ ticker: 'BCBA:GGAL', name: 'Grupo Financiero Galicia' })]} cash={0} cashWeightPct={0} onAdjustCash={noop} sort={DEFAULT_SORT} onSort={noop} />)
+    expect(local).toContain('BCBA:<wbr/>GGAL')
+    expect(local.replace(/<[^>]+>/g, '')).toContain('BCBA:GGAL')
+  })
+
   it('omits a type group the portfolio does not hold', () => {
     const onlyStocks = renderToStaticMarkup(<HoldingsList rows={[row({})]} cash={0} cashWeightPct={0} onAdjustCash={noop} sort={DEFAULT_SORT} onSort={noop} />)
     expect(onlyStocks).not.toContain('>CEDEARs')

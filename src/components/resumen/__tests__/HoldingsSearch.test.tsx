@@ -55,6 +55,16 @@ describe('HoldingsSearch', () => {
     expect(t.calls).toEqual([])
   })
 
+  it('idle: the examples show below the box (phone placeholders are cut off), and leave once a search starts', async () => {
+    const t = setup()
+    const hint = () => [...t.el.querySelectorAll('p')].find(p => p.textContent?.includes('Probá «CEDEARs tecnológicos»'))
+    expect(hint()).toBeDefined()
+    expect(hint()!.className).toContain('min-[820px]:hidden')
+    t.type('CEDEARs tecnológicos')
+    await t.submit()
+    expect(hint()).toBeUndefined()
+  })
+
   it('does not send an empty query', async () => {
     const t = setup()
     expect(t.button('Buscar')!.disabled).toBe(true)
