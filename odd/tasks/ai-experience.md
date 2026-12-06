@@ -284,6 +284,46 @@ RLS is on. It revokes all from anon and authenticated, then grants select and in
 
 Risk item 2: a new per-user table under RLS, and an automatic spend of the user's own quota.
 
+### Phase B design, T8: natural-language search (parent, binding for the writers)
+
+Owner (L18): "Sí, sector y variación por período (recomendado)". The model never answers with prose here. It writes a validated filter, and the app applies it to the holdings, so the numbers shown are always Warren's.
+
+**T8a, the data: `GET /api/portfolio/insights`.**
+
+- Session only. For each held stock and CEDEAR it returns `{ ticker, sector, change1w, change1m, changeYtd }`.
+- `sector` is in Spanish, through the existing `sectorName()`, from the Yahoo asset profile already used in `src/lib/fundamentals/`. It is cached in Redis for 7 days per ticker.
+- The changes are fractions computed from daily closes (`fetchDailyBars`, split-adjusted the way the app already does). They are cached for 6 hours per ticker. `changeYtd` is measured from the last close of the previous year.
+- ONs get `sector: 'Renta fija (ON)'` and null changes. Any value that cannot be read is null; one ticker's failure never fails the rest.
+- At most 60 tickers, fetched with limited concurrency. `ponytail:` per-ticker cache, a batch source if portfolios grow.
+
+**T8b, the filter: `POST /api/ai/filter`, body `{ query }` (1–300 characters).**
+
+- Session only. It answers 503 or 409 like the chat. Rate limit `rl:ai-filter:${id}`, 20 per 60 seconds.
+- The query goes through `classifyMessage`. `fuera_de_tema` or `inyeccion` answers `{ status: 'refused', message: REFUSAL }`.
+- One `streamChat` call, with no tools and `maxTokens: 400`. Its system prompt describes the filter schema and the user's sectors present today (the distinct `sector` values), and asks for JSON only.
+- The output is parsed with zod against this schema, all fields optional:
+  - `kinds`: `('stock'|'cedear'|'on')[]`;
+  - `markets`: `('BCBA'|'US')[]`;
+  - `sectors`: `string[]`, each one of the given sectors;
+  - `period`: `'day'|'1w'|'1m'|'ytd'`;
+  - `minChangePct`, `maxChangePct` (fractions, applied to the period's change);
+  - `minPnlPct`, `maxPnlPct`;
+  - `minWeightPct`, `maxWeightPct`;
+  - `sort`: `{ key: 'value'|'weight'|'change'|'pnlPct', dir: 'asc'|'desc' }`;
+  - `label`: a Spanish summary of at most 80 characters, which must pass `violatesOutput`.
+- Invalid JSON or schema answers `{ status: 'error', message: 'No pude armar ese filtro. Probá de otra forma.' }`. Valid answers `{ status: 'ok', filter }`.
+- Usage is recorded like the summary.
+
+**T8c, UI on Resumen's holdings.**
+
+- A search box above "Tenencias", with the placeholder "Buscá en tus posiciones: «CEDEARs tecnológicos», «lo que cayó más de 10% este mes»". It is a form, and Enter sends.
+- While waiting it shows a spinner. Then it shows the filter as chips (the `label`, plus one removable chip per criterion), with "Limpiar".
+- The filter is applied client-side to the holdings rows, enriched with the insights data, which is loaded once on first use.
+- When `period` is not `day`, the list and the table show that period's change instead of the day's, labelled "1 sem", "1 mes" or "en el año".
+- No match: "Ninguna posición cumple ese filtro." A refusal or error shows a quiet line.
+- The filter is not persisted.
+- Warren tokens only, works at 390px, verified visually.
+
 ## Log
 
 - L1 (2026-12-05, user): "bien, este fue el primer paso recien. Ahora tenemos que mejorar el uso de la ia en la app, tambien quiero mejorar la UI de todo de la ia, quedio muy medio pelo, asi nomas lo hciiste."
