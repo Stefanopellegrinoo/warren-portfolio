@@ -241,7 +241,8 @@ export function ResumenTab({ page, onOpen }: { page: AssetPage; onOpen: (id: Met
       )}
       {company.some((r) => r.v) && <Card title="La empresa"><Facts rows={company} /></Card>}
       {/* On request only (T9b): a company without balances has nothing to analyse. */}
-      {page.metrics && <AnalysisCard ticker={page.ticker} className="lg:col-span-2" />}
+      {/* key: another ticker remounts the card, so it reads its own analysis and drops what was in flight for the old one. */}
+      {page.metrics && <AnalysisCard key={page.ticker} ticker={page.ticker} className="lg:col-span-2" />}
     </div>
   )
 }
