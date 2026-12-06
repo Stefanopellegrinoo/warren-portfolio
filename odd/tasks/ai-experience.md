@@ -342,3 +342,19 @@ Research (L16):
   - The only part not yet reviewed, `0dfa225..HEAD` (the `id` tie-break, the 390px CSS fix and docs; 50 lines), assessed medium and not due (`under_budget`).
   - A second whole-range START (`review-f0a0d8e3451bb2f3`, after a docs commit) stopped the same way. It was not retried.
 - L16 (2026-12-06, user) The owner reviewed the preview: "esta bieb pero no dice el gasto". Their answers: "Uso del plan + dólares (recomendado)" and "Estimarlo con la tabla de precios (recomendado)". The research is in the S9 design. Migration 058 is still unapplied, so it can be edited in place. T5a and T5b have disjoint surfaces and run as parallel writers.
+- L17 (2026-12-06) S9 built and reviewed.
+  - T5a (8e27ca9) and T5b (9cb4700), by parallel writers, each RED then GREEN.
+    - Server: cost columns, `prices.ts` (Anthropic table read 2026-12-06), `TokenUsage.costUsd` and `listCostUsd`, `recordUsage` costs, the `GET /api/ai/usage` cost fields, and `GET /api/ai/plan` (`redirect: 'error'`, 10-second timeout, never returns or logs the key or the body).
+    - UI: the "Tu plan" card, the "Gasto" tile with "Cobrado" and "estimado", the "Tokens | Gasto" toggle, the "Gasto" column and the new note.
+  - Full suite at 9cb4700: 4790/4790; type-check, lint and the scripts type-check 0; both RLS proofs pass.
+  - The parent viewed Estadísticas through the IP at 1440 and 390, with sample costs and meters, including the rate-limited month and the "sin precio" row. `docW=390`, no page errors.
+  - Native review of T5a (`c1bc814..8e27ca9`), escalated as item 2 (the key is decrypted for one outbound call), lenses risk, resilience and reliability. Lineage `review-7ff4af755a26829a` required a correction:
+    - BLOCKER R4-1: the cost columns were added by editing migration 058 in place, so a database that had already run 058 would never get them.
+    - Corrected in the reviewed worktree with a 60-line plan, 32 used: 058 returned to its reviewed text, and the new `059_ai_usage_cost.sql` adds the columns with `add column if not exists`, whether or not 058 ran. The proof loads 059: RED was `059: No such file`, then GREEN with ALL ASSERTIONS PASSED, 40 assertions. R3-002 added `init.redirect === 'error'` to the plan test as a pin.
+    - The changed path set required recovery with `scope_changed`, into successor `review-7d3bd1450c6f5dc3`: APPROVED. The correction was cherry-picked as ac1c4d8.
+  - Advisories fixed by the parent (70182a8), RED then GREEN with 7 failing tests:
+    - A provider cost of 1e6 or more is ignored, because numeric(12,6) cannot store it and the insert would otherwise lose the call's token row.
+    - The plan route logs the provider's status, or a fixed "unexpected plan usage shape" line, and never the key or the body.
+  - Open, accepted: no cache in front of the plan endpoint (each Estadísticas view makes one call, rate-limited to 30 per 60 s per user); the T5b UI slice assessed medium, not due.
+  - Before deploy: apply 058 and then 059 in the Supabase SQL Editor; rerun the live eval with the owner's key (`stream_options`, cost fields).
+  - Full suite at 70182a8: 4792/4792, lint 0 errors, the 058 and 059 RLS proof ALL ASSERTIONS PASSED.
