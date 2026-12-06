@@ -45,7 +45,7 @@ Every new use keeps the guardrails (`odd/tasks/ai-guardrails.md`): user-typed te
 | T3 | S3–S6 | phase B: plan each use (design + spec details) after T2 ships | done (L18) | order and data decisions |
 | T6 | S3, S5 | writer (branch `feat/ai-uses`, stacked on PR #76) | done (L19) | commits 7212c6d, 9a81478, 9aff3d4, 59eddde |
 | T7 | S4 | daily summary: design (above), then writer | done (L20) | commits 0e0bb24..2bc61c3, 0166aac, 45ffacf; review `review-342d9f455656a9de` |
-| T8 | S6 | search: sector and period data, then the filter | pending | |
+| T8 | S6 | search: sector and period data, then the filter | done (L21) | commits 7415a13, 7a04355, 257684c, 125a0ea, 9ac9657, a6d94bc; review `review-1d611036dd9129e5` |
 
 ### T2 design (parent, binding for the writers)
 
@@ -528,3 +528,23 @@ Owner (L18): "Sí, sector y variación por período (recomendado)". The model ne
     - The parent viewed 390 dark, 1440 light and the loading state. Clean.
   - Full suite at 45ffacf: 4919 passed. The one file that failed was `holdings-filter.test.ts`, created by the parent during the run, before its module existed. It passes 10/10 since 7415a13.
   - T8 starts from the contract `src/lib/ai/holdings-filter.ts` (7415a13), shared by the server and the UI writers.
+- L21 (2026-12-06) T8 done.
+  - Contract `src/lib/ai/holdings-filter.ts` by the parent (7415a13), RED then GREEN with 10 tests.
+  - Server by a writer (7a04355):
+    - `loadInsights` and `GET /api/portfolio/insights`. Sector comes from Yahoo through `sectorName()`, with a CEDEAR fallback to the foreign symbol; 1w, 1m and ytd changes come from closes Yahoo already split-adjusts.
+    - `generateFilter` and `POST /api/ai/filter`: classifier, one model call, the first JSON object validated with the contract, sectors pruned, label through the output rail, usage recorded.
+  - UI by a parallel writer (257684c): `applyHoldingsFilter` (`weightPct` is a percentage, so it is compared with bound × 100; changes and P&L are fractions), `HoldingsSearch` with chips, and the period column labelled "1 sem", "1 mes" or "en el año".
+  - Full suite at 257684c: 5042/5042.
+  - Native review (`5ad6dbb..257684c`), escalated as item 2: APPROVED (`review-1d611036dd9129e5`). The first resilience result was refused at admission; the lineage resumed and re-ran only that slot.
+  - Visual check by a writer, 44 screenshots. Long tickers overran the name and the examples were cut at 390 (125a0ea). The parent's own shots confirmed two review advisories live: "No tenés ONs" and the cash row while filtering.
+  - Advisory fixes, each RED then GREEN:
+    - server (9ac9657): the changes cache key carries the date and empty series are not cached; insights gets a rate limit of 30 per 60 s; filters that filter nothing are rejected;
+    - UI (a6d94bc): a failed insights load gives an honest error instead of a false "no match"; no empty groups and no cash while filtering; the previous sort is restored.
+  - The parent re-shot at 390: the filtered list shows only the matches.
+  - Full suite at a6d94bc: 5071/5071; type-check and lint 0; the RLS proofs for 057, 058+059 and 060 ALL ASSERTIONS PASSED.
+  - Open, accepted:
+    - BCBA period changes are in ARS, not CCL;
+    - at most 60 stock tickers get insights;
+    - two concurrent `loadInsights` runs per search on a cold cache;
+    - a ticker with no bars logs one cache warning per call;
+    - the "Explicar" bubble shows the whole definition (owner decision pending).
