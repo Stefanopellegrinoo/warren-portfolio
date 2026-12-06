@@ -43,8 +43,8 @@ Every new use keeps the guardrails (`odd/tasks/ai-guardrails.md`): user-typed te
 | T4b | S8 (UI) | writer, parallel with T2f | done (L12) | commit c6ef58e |
 | T4a | S8 (server; Risk item 2: a new table under RLS) | writer, after T2f | done (L13) | commits 47444b8..7e751a1, 133e940..0dfa225 + tie-break; review `review-da8c50004f70c45d`, `review-1dc5a586b6a1bb82` |
 | T3 | S3–S6 | phase B: plan each use (design + spec details) after T2 ships | done (L18) | order and data decisions |
-| T6 | S3, S5 | writer (branch `feat/ai-uses`, stacked on PR #76) | pending | |
-| T7 | S4 | daily summary: design, then writer | pending | |
+| T6 | S3, S5 | writer (branch `feat/ai-uses`, stacked on PR #76) | done (L19) | commits 7212c6d, 9a81478, 9aff3d4, 59eddde |
+| T7 | S4 | daily summary: design (above), then writer | in progress | |
 | T8 | S6 | search: sector and period data, then the filter | pending | |
 
 ### T2 design (parent, binding for the writers)
@@ -230,6 +230,60 @@ The asset and chart buttons (S3) and the "Explicar" buttons (S5) share one mecha
   - The question goes through the input classifier like any typed message.
 - Visual check of the buttons at 1440 and 390px.
 
+### Phase B design, T7: daily summary (parent, binding for the writer)
+
+S4 runs on its own once a day (L2: "Puede correr sola, una vez por día").
+
+**Migration 060, `ai_daily_summaries`.** It follows 058's pattern (header, `begin`/`commit`, rollback, RLS proof) and has these columns:
+
+- `id uuid pk default gen_random_uuid()`;
+- `user_id uuid not null`, referencing `auth.users` with `on delete cascade`;
+- `day date not null`, the Argentina date;
+- `text text not null`, with a named check that it is between 1 and 4000 characters;
+- `provider text not null`, `model text not null`;
+- `created_at timestamptz not null default now()`;
+- `unique (user_id, day)`.
+
+RLS is on. It revokes all from anon and authenticated, then grants select and insert to authenticated, with owner-only policies (`auth.uid() = user_id`). There is no update or delete: one summary per day. A user can insert their own made-up summary, which only they see. The RLS proof is `scripts/ai-summary-rls-proof.sh`, after 057–059.
+
+**`src/lib/ai/summary.ts`: `generateDailySummary({ supabase, userId, settings, signal })`.**
+
+- Data:
+  - `loadPositionsPayload(supabase, userId, argentinaDate())`, trimmed to totals, the day change and the positions (ticker, value, weight, day %, result, result %);
+  - the user's active price alerts with ticker, operator, value and the distance to the current price. Alert names are free text and are left out.
+- An empty portfolio returns `{ kind: 'empty' }` with no model call.
+- One `streamChat` call:
+  - system: `buildSystemPrompt(undefined, canary)` plus the summary instruction;
+  - the data as one JSON block marked as data, never instructions;
+  - no tools, `maxTokens: 800`.
+- The instruction, in Spanish: 3 to 5 bullets on what moved today, which positions weighed most in the day's result, and which alerts are within 3% of firing. Amounts carry their currency. No opinions or advice. When the market has not opened yet today, say the moves are from the last session.
+- The full text goes through `violatesOutput(text, canary)`. A violation, empty text or a provider error returns `{ kind: 'error', message }` and nothing is stored.
+- Token usage is recorded as one `ai_usage` row, kind `answer`, `chat_id` null. This reuses or extracts `recordUsage`, with the same cost rules as S9.
+
+**`GET /api/ai/summary`.**
+
+- Session only: 503, 401 and 500 as in the other AI routes.
+- No settings: 200 `{ status: 'not_set_up' }`.
+- It reads today's row through the session client. When the row exists it answers 200 `{ status: 'ready', summary: { day, text, provider, model, createdAt } }`.
+- Otherwise it generates the summary:
+  - rate limit `rl:ai-summary:${id}`, 10 per 60 seconds;
+  - a 60-second overall timeout;
+  - the insert is `on conflict (user_id, day) do nothing`, then the row is read again, so two tabs end with the same summary (`ponytail:` at most one duplicate provider call per day);
+  - an empty portfolio answers `{ status: 'empty' }`, an error `{ status: 'error', message }`, and success `{ status: 'ready', … }`.
+- It never returns or logs the key.
+- It joins `src/app/api/ai/__tests__/not-configured.test.ts`.
+
+**UI: `DailySummaryCard` in `src/components/resumen/`**, placed on `src/app/dashboard/page.tsx` right after `ValueSection`.
+
+- Title "Resumen del día", the Argentina date, the text rendered with `RichText`, and a small footer "Lo armó tu asistente con <modelo> · se renueva mañana".
+- The button "Preguntar más" calls `askAssistant('Contame más del resumen de hoy de mi cartera.')`.
+- While generating, a skeleton with "Armando el resumen de hoy…", which can take several seconds.
+- `error` shows a quiet line with "Reintentar". `not_set_up` shows one line linking to `/asistente`: "Configurá el asistente para ver un resumen de tu cartera cada día." `empty` hides the card.
+- It fetches once per page load and never polls.
+- Warren tokens only, works at 390px, verified visually.
+
+Risk item 2: a new per-user table under RLS, and an automatic spend of the user's own quota.
+
 ## Log
 
 - L1 (2026-12-05, user): "bien, este fue el primer paso recien. Ahora tenemos que mejorar el uso de la ia en la app, tambien quiero mejorar la UI de todo de la ia, quedio muy medio pelo, asi nomas lo hciiste."
@@ -399,3 +453,15 @@ The asset and chart buttons (S3) and the "Explicar" buttons (S5) share one mecha
     - The portfolio payload has only `day_change_pct`; `fetchDailyBars` gives history.
     - The daily summary should be one `streamChat` call over `loadPositionsPayload` with the output rail, stored in its own table (migration 060). Not `streamAssistant`, which would create a chat.
   - Branch `feat/ai-uses` is stacked on `feat/ai-experience` (11b8d91).
+- L19 (2026-12-06) T6 done.
+  - The writer built `askAssistant` and the panel's handling of it (7212c6d), `AskAssistantButton` on the asset header and the desktop trading header (7212c6d), and `src/lib/ai/explain.ts` with the "Explicar" buttons on the statistics KPIs and `KpiCard` (9a81478). Each was RED then GREEN, except `explain.ts`, which was pinned against the computing functions after it was written.
+  - The panel tests now unmount their roots, because each mounted panel listens to `askAssistant`.
+  - `ValueSection` needs `hasViews` and the currency, which only the page knows. The parent wired it in `src/app/dashboard/page.tsx` (9aff3d4).
+  - Visual check by a writer in the scratch preview (`preview-ask`, `preview-trading`): 1440, 1100, 900 and 390px, light and dark, focus, and the panel opening with the question sent.
+    - One gap: "Explicar" floated away from a wrapped figure. Fixed in 59eddde.
+    - The parent viewed 1440, 1440 with the panel and 390. Clean.
+  - Full suite at 59eddde: 4852/4852, type-check 0, lint 0 errors. Assess `c207862..59eddde`: medium, not due.
+  - Open:
+    - The "Explicar" question shows the whole definition in the user's bubble, as specified. A short visible question with the definition sent as hidden context would read better (owner decision).
+    - Sharpe, volatility and drawdown (`RiskMetricsRow.tsx`) have no button.
+    - With the panel open at 1440, the Resumen grid squeezes "Costo + caja", because of the grid's viewport breakpoint.
