@@ -148,7 +148,7 @@ describe('generateDailySummary', () => {
 
   it('the market-not-open note: before the open and on weekends the moves are from the last session', async () => {
     reply(text('- uno'), done())
-    await run({ now: new Date('2026-12-07T12:00:00Z') }) // Monday 09:00 in Argentina
+    await run({ now: new Date('2026-12-03T12:00:00Z') }) // Thursday 09:00 in Argentina
     expect(dataOf().market).toEqual({ openedToday: false })
     mockStreamChat.mockClear()
     reply(text('- uno'), done())
@@ -156,13 +156,30 @@ describe('generateDailySummary', () => {
     expect(dataOf().market).toEqual({ openedToday: false })
   })
 
+  it('an Argentine market holiday never opened: moves are from the last session (decreed bridge Mon 7/12, Tue 8/12)', async () => {
+    for (const now of ['2026-12-07T16:00:00Z', '2026-12-08T16:00:00Z']) {
+      mockStreamChat.mockClear()
+      reply(text('- uno'), done())
+      await run({ now: new Date(now) }) // 13:00 in Argentina
+      expect(dataOf().market).toEqual({ openedToday: false })
+    }
+  })
+
+  it('the day the route read is the one used for the portfolio read and the data date, whatever the clock says now', async () => {
+    reply(text('- uno'), done())
+    await run({ day: '2026-12-02', now: new Date('2026-12-03T03:00:30Z') }) // the clock is 00:00:30 of 3/12 in Argentina
+    expect(mockPayload).toHaveBeenCalledWith(supabase, 'u1', '2026-12-02')
+    expect(dataOf().date).toBe('2026-12-02')
+    expect(dataOf().market).toEqual({ openedToday: true }) // 2/12 was a business day and is over
+  })
+
   it('during or after the session today\'s moves are today\'s', async () => {
     reply(text('- uno'), done())
-    await run({ now: new Date('2026-12-07T16:00:00Z') }) // Monday 13:00
+    await run({ now: new Date('2026-12-03T16:00:00Z') }) // Thursday 13:00
     expect(dataOf().market).toEqual({ openedToday: true })
     mockStreamChat.mockClear()
     reply(text('- uno'), done())
-    await run({ now: new Date('2026-12-07T22:00:00Z') }) // Monday 19:00
+    await run({ now: new Date('2026-12-03T22:00:00Z') }) // Thursday 19:00
     expect(dataOf().market).toEqual({ openedToday: true })
   })
 

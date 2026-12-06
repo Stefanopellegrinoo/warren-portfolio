@@ -53,7 +53,14 @@ export async function GET() {
   if (row) return ready(row)
 
   // Only a generation spends the user's quota: reading the stored summary is not limited.
-  if (!(await rateLimit(`rl:ai-summary:${userId}`, LIMIT, WINDOW_SEC))) return tooManyRequests(WINDOW_SEC)
+  let allowed: boolean
+  try {
+    allowed = await rateLimit(`rl:ai-summary:${userId}`, LIMIT, WINDOW_SEC)
+  } catch {
+    console.error(`[${TAG}] rate limiter failed`) // fixed line: nothing from the error
+    return failed()
+  }
+  if (!allowed) return tooManyRequests(WINDOW_SEC)
 
   const ctrl = new AbortController()
   let timer: ReturnType<typeof setTimeout> | undefined
@@ -63,9 +70,10 @@ export async function GET() {
   })
   let result: SummaryResult
   try {
-    result = await Promise.race([generateDailySummary({ supabase, userId, settings, signal: ctrl.signal }), timeout])
-  } catch {
-    console.error(`[${TAG}] generation failed`) // not the error itself: it could echo the key
+    result = await Promise.race([generateDailySummary({ supabase, userId, settings, day, signal: ctrl.signal }), timeout])
+  } catch (err) {
+    // only the error's name (TypeError, AbortError...): its message and stack could echo the key
+    console.error(`[${TAG}] generation failed: ${err instanceof Error ? err.name : 'unknown'}`)
     result = { kind: 'error', message: SUMMARY_ERROR }
   } finally {
     clearTimeout(timer)

@@ -2,6 +2,7 @@ import { randomUUID } from 'node:crypto'
 import type { SupabaseClient } from '@supabase/supabase-js'
 import { GENERIC_ERROR } from '@/lib/api/errors'
 import { loadPositionsPayload } from '@/lib/positions-payload'
+import { isBusinessDay } from '@/lib/ar-calendar'
 import { argentinaDate } from '@/lib/utils'
 import { buildSystemPrompt, recordAiUsage, type AiSettings } from './chat'
 import { violatesOutput } from './guard'
@@ -35,6 +36,8 @@ export interface GenerateSummaryOptions {
   userId: string
   settings: AiSettings
   signal: AbortSignal
+  /** The Argentina day the caller stores the summary under: read once by the caller, so the data and the row agree. Defaults to today. */
+  day?: string
   /** Only for tests. */
   now?: Date
 }
@@ -42,11 +45,12 @@ export interface GenerateSummaryOptions {
 const num = (v: unknown): number | null => (typeof v === 'number' && Number.isFinite(v) ? v : null)
 const round = (n: number, digits = 6) => Math.round(n * 10 ** digits) / 10 ** digits
 
-/** Argentina is UTC-3 all year: has today's session (10:30) started? False on weekends and before the open. */
-function openedToday(now: Date): boolean {
+/** Argentina is UTC-3 all year: has `day`'s session (10:30) started? False on weekends, market holidays and before the open. */
+function openedToday(day: string, now: Date): boolean {
+  if (!isBusinessDay(day)) return false
+  if (argentinaDate(now) !== day) return true // the clock moved on to another day: the session of `day` is over
   const ar = new Date(now.getTime() - 3 * 3_600_000)
-  const day = ar.getUTCDay()
-  return day !== 0 && day !== 6 && ar.getUTCHours() * 60 + ar.getUTCMinutes() >= 10 * 60 + 30
+  return ar.getUTCHours() * 60 + ar.getUTCMinutes() >= 10 * 60 + 30
 }
 
 interface Held { ticker?: unknown; market_value?: unknown; day_change?: unknown; day_change_pct?: unknown; pnl?: unknown; pnl_pct?: unknown; current_price?: unknown }
@@ -72,9 +76,10 @@ async function loadAlerts(supabase: SupabaseClient, userId: string, prices: Map<
 export async function generateDailySummary(o: GenerateSummaryOptions): Promise<SummaryResult> {
   const { supabase, userId, settings, signal } = o
   const now = o.now ?? new Date()
+  const day = o.day ?? argentinaDate(now)
   let data: string
   try {
-    const { body } = await loadPositionsPayload(supabase, userId, argentinaDate(now))
+    const { body } = await loadPositionsPayload(supabase, userId, day)
     const held = [...(body.positions ?? []), ...(body.onPositions ?? [])] as Held[]
     if (!held.length) return { kind: 'empty' } // cash only: nothing to summarize, no model call
     const total = num(body.summary.total_market_value) ?? 0
@@ -88,9 +93,9 @@ export async function generateDailySummary(o: GenerateSummaryOptions): Promise<S
     const prices = new Map(held.flatMap(p => (num(p.current_price) !== null ? [[String(p.ticker), p.current_price as number] as const] : [])))
     const s = body.summary
     data = JSON.stringify({
-      date: argentinaDate(now),
+      date: day,
       currency: 'USD',
-      market: { openedToday: openedToday(now) },
+      market: { openedToday: openedToday(day, now) },
       totals: { value: num(s.total_market_value), dayChange: num(s.day_pnl), dayChangePct: num(s.day_pnl_pct), openPnl: num(s.open_pnl), openPnlPct: num(s.open_pnl_pct) },
       positions,
       alerts: await loadAlerts(supabase, userId, prices),
