@@ -6,7 +6,7 @@ import { loadPositionsPayload } from '@/lib/positions-payload'
 import { loadSplits } from '@/lib/stock-splits'
 import { afterSplits } from '@/lib/after-splits'
 import { argentinaDate } from '@/lib/utils'
-import { getAssetPage } from '@/lib/fundamentals/service'
+import { getAssetPage, type AssetPage } from '@/lib/fundamentals/service'
 import { businessAnswer, healthAnswer, priceAnswer, sectorName } from '@/lib/fundamentals/summary'
 import { peersMedian } from '@/lib/fundamentals/metrics'
 import { loadOnAnalyses } from '@/lib/on-catalog'
@@ -261,8 +261,7 @@ const round = (x: number | null, d = 2) => (x === null ? null : Math.round(x * 1
 const clip = (t: string, n: number) => t.slice(0, n)
 
 /** A compact reading of the asset page: the numbers of the page itself, no raw statements, no news, no free text but name and sector. */
-async function getFundamentals(raw: string) {
-  const page = await getAssetPage(raw)
+export function compactFundamentals(page: AssetPage) {
   const m = page.metrics
   if (!m) return { ticker: page.ticker, name: clip(page.name, MAX_TEXT), unavailable: true }
   const answer = ({ tone, label, text }: ReturnType<typeof businessAnswer>) => ({ tone, label, text: clip(text, MAX_SENTENCE) })
@@ -282,6 +281,8 @@ async function getFundamentals(raw: string) {
     peers_median: { pe: pe.value, ps: median('ps').value, count: pe.count },
   }
 }
+
+const getFundamentals = async (raw: string) => compactFundamentals(await getAssetPage(raw))
 
 /** One ON from the catalog, by ISIN (scoped read) or by ticker (the whole catalog, the same read as the ON list). */
 async function getOnDetails({ supabase }: ToolContext, id: string) {
