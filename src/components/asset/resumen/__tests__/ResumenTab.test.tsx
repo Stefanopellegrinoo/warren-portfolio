@@ -1,4 +1,4 @@
-import { describe, it, expect, vi, afterEach } from 'vitest'
+import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
 import { createRoot } from 'react-dom/client'
 import { act } from 'react-dom/test-utils'
 import { METRICS, type MetricId } from '@/lib/fundamentals/catalog'
@@ -37,14 +37,22 @@ function page(over: Partial<AssetPage> = {}, today: Partial<Record<MetricId, num
   }
 }
 
-afterEach(() => { document.body.innerHTML = '' })
+// The "Análisis con IA" card reads on mount: no test here touches the network.
+const none = () => new Response(JSON.stringify({ status: 'none' }), { status: 200 })
+const fetchMock = vi.fn<(url: string) => Promise<Response>>()
+beforeEach(() => {
+  fetchMock.mockReset().mockImplementation(async () => none())
+  vi.stubGlobal('fetch', fetchMock)
+})
+afterEach(() => { document.body.innerHTML = ''; vi.unstubAllGlobals() })
 
 async function mount(p: AssetPage, onOpen = vi.fn()) {
   const el = document.createElement('div')
   document.body.appendChild(el)
   const root = createRoot(el)
   await act(async () => root.render(<ResumenTab page={p} onOpen={onOpen} />))
-  return { el, onOpen }
+  const rerender = (next: AssetPage) => act(async () => root.render(<ResumenTab page={next} onOpen={onOpen} />))
+  return { el, onOpen, rerender }
 }
 
 const text = (node: Element | null | undefined) => (node?.textContent ?? '').replace(/[  ]/g, ' ').replace(/\s+/g, ' ')
@@ -188,19 +196,28 @@ describe('ResumenTab', () => {
   })
 
   it('ends with the "Análisis con IA" card (T9b), full width, reading the stored analysis of the ticker; none without balances', async () => {
-    const fetchMock = vi.fn(async () => new Response(JSON.stringify({ status: 'none' }), { status: 200 }))
-    vi.stubGlobal('fetch', fetchMock)
-    try {
-      const { el } = await mount(page())
-      const sections = [...el.querySelectorAll('section')]
-      expect(text(sections.at(-1)!.querySelector('h3'))).toBe('Análisis con IA')
-      expect(sections.at(-1)!.className).toContain('lg:col-span-2')
-      expect(fetchMock).toHaveBeenCalledWith('/api/ai/asset-analysis?ticker=MELI')
-      document.body.innerHTML = ''
-      fetchMock.mockClear()
-      const bare = await mount(page({ metrics: null }))
-      expect(card(bare.el, 'Análisis con IA')).toBeUndefined()
-      expect(fetchMock).not.toHaveBeenCalled()
-    } finally { vi.unstubAllGlobals() }
+    const { el } = await mount(page())
+    const sections = [...el.querySelectorAll('section')]
+    expect(text(sections.at(-1)!.querySelector('h3'))).toBe('Análisis con IA')
+    expect(sections.at(-1)!.className).toContain('lg:col-span-2')
+    expect(fetchMock).toHaveBeenCalledWith('/api/ai/asset-analysis?ticker=MELI')
+    document.body.innerHTML = ''
+    fetchMock.mockClear()
+    const bare = await mount(page({ metrics: null }))
+    expect(card(bare.el, 'Análisis con IA')).toBeUndefined()
+    expect(fetchMock).not.toHaveBeenCalled()
+  })
+
+  it('the analysis card follows its ticker: another ticker reads again and never shows the old analysis', async () => {
+    const analysis = { ticker: 'MELI', asOf: '2026-06-30', text: '- texto de MELI', provider: 'p', model: 'm', createdAt: '2026-12-06T09:00:00.000Z' }
+    fetchMock.mockImplementation(async url => (url.endsWith('ticker=MELI') ? new Response(JSON.stringify({ status: 'ready', analysis }), { status: 200 }) : none()))
+    const { el, rerender } = await mount(page())
+    expect(text(card(el, 'Análisis con IA'))).toContain('texto de MELI')
+
+    await rerender(page({ ticker: 'AAPL' }))
+
+    expect(fetchMock).toHaveBeenLastCalledWith('/api/ai/asset-analysis?ticker=AAPL')
+    expect(text(card(el, 'Análisis con IA'))).not.toContain('texto de MELI')
+    expect(text(card(el, 'Análisis con IA'))).toContain('Analizar con IA')
   })
 })
