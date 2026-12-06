@@ -1,7 +1,7 @@
 'use client'
 
 import { useId } from 'react'
-import { ChevronRight } from 'lucide-react'
+import { ChevronDown, ChevronRight } from 'lucide-react'
 import type { AssetPage, AssetProfile } from '@/lib/fundamentals/service'
 import { METRICS, type MetricId } from '@/lib/fundamentals/catalog'
 import { formatMetric, periodLabel } from '@/lib/fundamentals/explain'
@@ -37,10 +37,10 @@ const HEALTH_READS = [
 ] as const
 
 /** One question: a pill that names a fact, the sentence, the Números rows it reads and, when given, what it looks at. */
-function AnswerCard({ question, answer, page, onOpen, reads }: { question: string; answer: Answer; page: AssetPage; onOpen: (id: MetricId) => void; reads?: readonly (readonly [string, string])[] }) {
+function AnswerCard({ question, answer, page, onOpen, reads, className }: { question: string; answer: Answer; page: AssetPage; onOpen: (id: MetricId) => void; reads?: readonly (readonly [string, string])[]; className?: string }) {
   const id = useId()
   return (
-    <section aria-labelledby={id} className={CARD}>
+    <section aria-labelledby={id} className={cn(CARD, className)}>
       <h3 id={id} className="text-[15px] font-semibold text-ink-2">{question}</h3>
       {answer.tone && (
         <p className="mt-3">
@@ -69,8 +69,12 @@ function AnswerCard({ question, answer, page, onOpen, reads }: { question: strin
         </ul>
       )}
       {reads && (
-        <details className="mt-3 border-t border-line text-[15px]">
-          <summary className="flex min-h-11 cursor-pointer list-none items-center text-ink-2 hover:text-ink [&::-webkit-details-marker]:hidden">¿Qué mira?</summary>
+        <details className="group mt-3 border-t border-line text-[15px]">
+          {/* The ring hugs the label and its chevron; the chevron says it opens. */}
+          <summary className="-mx-1.5 flex min-h-11 w-fit cursor-pointer list-none items-center gap-1 rounded-md px-1.5 text-ink-2 hover:text-ink [&::-webkit-details-marker]:hidden">
+            ¿Qué mira?
+            <ChevronDown className="h-4 w-4 flex-none transition-transform group-open:rotate-180" strokeWidth={1.5} aria-hidden="true" />
+          </summary>
           <ul className="space-y-2 pb-1">
             {reads.map(([name, what]) => (
               <li key={name}><span className="font-medium">{name}:</span> <span className="text-ink-2">{what}</span></li>
@@ -218,9 +222,12 @@ export function ResumenTab({ page, onOpen }: { page: AssetPage; onOpen: (id: Met
 
   return (
     <div className="grid gap-4 lg:grid-cols-2 lg:items-start">
-      <AnswerCard question="¿Le va bien como empresa?" answer={businessAnswer(page)} page={page} onOpen={onOpen} />
-      <AnswerCard question="¿Está cara?" answer={priceAnswer(page)} page={page} onOpen={onOpen} />
-      <AnswerCard question="¿Está sana?" answer={healthAnswer(page)} page={page} onOpen={onOpen} reads={HEALTH_READS} />
+      {/* The three questions are one group: a row of three at 1440, two and a full-width third below that, stacked on a phone. */}
+      <div className="grid gap-4 lg:col-span-2 lg:grid-cols-2 min-[1440px]:grid-cols-3">
+        <AnswerCard question="¿Le va bien como empresa?" answer={businessAnswer(page)} page={page} onOpen={onOpen} />
+        <AnswerCard question="¿Está cara?" answer={priceAnswer(page)} page={page} onOpen={onOpen} />
+        <AnswerCard question="¿Está sana?" answer={healthAnswer(page)} page={page} onOpen={onOpen} reads={HEALTH_READS} className="lg:col-span-2 min-[1440px]:col-span-1" />
+      </div>
       {p ? (
         <>
           <Card title="Últimas 52 semanas"><Range page={page} p={p} same={same} /></Card>
