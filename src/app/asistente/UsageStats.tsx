@@ -49,7 +49,8 @@ export default function UsageStats() {
   const { totals } = usage
   const days = usage.byDay.map(d => ({ ...d, label: ddmm(d.date) }))
   return (
-    <div className="grid gap-8">
+    // minmax(0,1fr): the table's min-content width must not widen the page on phones; ScrollTable scrolls instead
+    <div className="grid grid-cols-[minmax(0,1fr)] gap-8">
       <dl className="m-0 grid grid-cols-2 gap-x-6 gap-y-4 rounded-md border border-line bg-surface p-4 min-[820px]:grid-cols-4">
         <KpiCard label="Preguntas" value={n(totals.questions)} />
         <KpiCard label="Llamadas al modelo" value={n(totals.calls)}>incluye la clasificación de cada pregunta</KpiCard>
