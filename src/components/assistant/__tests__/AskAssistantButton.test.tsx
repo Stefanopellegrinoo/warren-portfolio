@@ -14,7 +14,7 @@ vi.hoisted(() => {
 
 import AskAssistantButton from '../AskAssistantButton'
 import { assistantOpener, clearAssistantQuestion, pendingAssistantQuestion } from '../open-state'
-import { howIsTicker, suggestionsFor } from '../suggestions'
+import { howIsTicker, onIsin, suggestionsFor } from '../suggestions'
 
 ;(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true
 afterEach(() => { document.body.innerHTML = ''; localStorage.clear(); clearAssistantQuestion(); assistantOpener.current = null })
@@ -43,6 +43,19 @@ describe('AskAssistantButton', () => {
     expect(pendingAssistantQuestion()).toBe('¿Cómo viene GGAL en mi cartera?')
     expect(localStorage.getItem('warren-assistant-open')).toBe('1')
     expect(assistantOpener.current).toBe(b)
+  })
+})
+
+describe('the ON page', () => {
+  it('reads the ISIN from /ons/[isin] and from nothing else under /ons', () => {
+    expect(onIsin('/ons/ARYPF0000012')).toBe('ARYPF0000012')
+    expect(onIsin('/ons/arypf0000012?x=1')).toBe('ARYPF0000012')
+    for (const path of ['/ons', '/ons/mi-cartera', '/ons/carteras', '/ons/carteras/abc', '/activo/ARYPF0000012', '/dashboard']) expect(onIsin(path), path).toBeUndefined()
+  })
+
+  it('offers questions about this ON, first', () => {
+    expect(suggestionsFor('/ons/ARYPF0000012', '')).toEqual(['¿Cómo viene esta ON?', '¿Qué riesgo tiene esta ON?', '¿Qué TIR tiene esta ON?'])
+    expect(suggestionsFor('/ons/mi-cartera', '')[0]).toBe('¿Cómo viene mi cartera hoy?')
   })
 })
 

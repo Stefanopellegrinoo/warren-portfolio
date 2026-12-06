@@ -279,6 +279,7 @@ describe('AssistantPanel: suggestions and empty state', () => {
     ['/trading', '¿Qué alertas tengo cerca de este precio?'],
     ['/history', '¿Cuánto compré este mes?'],
     ['/ons/mi-cartera', '¿Cómo viene mi cartera hoy?'],
+    ['/ons/ARYPF0000012', '¿Cómo viene esta ON?'],
   ])('on %s the first suggestion is "%s"', async (pathname, first) => {
     const { el } = await mount(ready(), { pathname })
     expect(chips(el)[0]).toBe(first)
@@ -323,6 +324,31 @@ describe('AssistantPanel: context', () => {
     const { calls, send } = await mount(reply, { pathname: '/activo/BCBA%3AGGAL' })
     await send('hola')
     expect(chatCall(calls)[0].body).toEqual({ message: 'hola', context: { path: '/activo/BCBA%3AGGAL', ticker: 'BCBA:GGAL' } })
+  })
+
+  it('sends the ISIN as the open ticker on an ON page', async () => {
+    const { calls, send } = await mount(reply, { pathname: '/ons/arypf0000012' })
+    await send('hola')
+    expect(chatCall(calls)[0].body).toEqual({ message: 'hola', context: { path: '/ons/arypf0000012', ticker: 'ARYPF0000012' } })
+  })
+
+  it('does not take another /ons page for an ON', async () => {
+    const { calls, send } = await mount(reply, { pathname: '/ons/mi-cartera' })
+    await send('hola')
+    expect(chatCall(calls)[0].body).toEqual({ message: 'hola', context: { path: '/ons/mi-cartera' } })
+  })
+
+  it.each([
+    ['get_fundamentals', 'Leyendo el balance…'],
+    ['get_on_details', 'Leyendo la ON…'],
+  ])('says what %s is doing: "%s"', async (name, status) => {
+    const live = liveStream()
+    const { el, send } = await mount(ready((url) => url === '/api/ai/chat' ? live.response : json({})))
+    await send('cómo viene')
+    await live.push(sse({ type: 'tool', name }))
+    expect(el.textContent).toContain(status)
+    await live.push(sse({ type: 'done' }))
+    await live.close()
   })
 
   it('sends the chart symbol only on /trading', async () => {

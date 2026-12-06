@@ -8,7 +8,11 @@ const h = vi.hoisted(() => ({
   cached: vi.fn(),
   loadSplits: vi.fn(),
   createServiceClient: vi.fn(() => { throw new Error('service client used') }),
+  getAssetPage: vi.fn(),
+  loadOnAnalyses: vi.fn(),
 }))
+vi.mock('@/lib/fundamentals/service', () => ({ getAssetPage: h.getAssetPage }))
+vi.mock('@/lib/on-catalog', () => ({ loadOnAnalyses: h.loadOnAnalyses }))
 vi.mock('@/lib/positions-payload', () => ({ loadPositionsPayload: h.loadPositionsPayload }))
 vi.mock('@/lib/portfolio-engine', () => ({ getFullPortfolio: h.getFullPortfolio }))
 vi.mock('@/lib/market-data', async (importOriginal) => ({
@@ -45,8 +49,8 @@ beforeEach(() => {
 })
 
 describe('AI_TOOLS', () => {
-  it('lists the six tools, each an object schema with an English description', () => {
-    expect(AI_TOOLS.map(t => t.name)).toEqual(['get_portfolio', 'get_quotes', 'get_transactions', 'get_closed_trades', 'get_price_alerts', 'propose_price_alert'])
+  it('lists the eight tools, each an object schema with an English description', () => {
+    expect(AI_TOOLS.map(t => t.name)).toEqual(['get_portfolio', 'get_quotes', 'get_transactions', 'get_closed_trades', 'get_price_alerts', 'propose_price_alert', 'get_fundamentals', 'get_on_details'])
     for (const t of AI_TOOLS) {
       expect(t.inputSchema.type).toBe('object')
       expect(t.description).toMatch(/USD/)
@@ -186,6 +190,127 @@ describe('executeTool', () => {
 
     h.loadPositionsPayload.mockRejectedValue(new Error('x'))
     expect(await executeTool('get_portfolio', {}, idle())).toEqual({ error: 'No pude leer ese dato.' })
+  })
+})
+
+const mv = (today: number | null, asOf: string | null = '2026-09-30') => ({ today, asOf, history: { quarterly: [], ttm: [], annual: [] } })
+const ZERO = ['pe', 'ps', 'evEbitda', 'roe', 'grossMargin', 'operatingMargin', 'netMargin', 'revenueGrowth', 'debtToEquity', 'currentRatio', 'fcfPerShare', 'eps', 'debtPerShare', 'cashPerShare', 'ebitdaPerShare']
+const assetPage = (over: Record<string, unknown> = {}) => ({
+  ticker: 'MELI', name: 'MercadoLibre', currency: 'USD', supported: true,
+  profile: { sector: 'Consumer Cyclical', currency: 'USD' },
+  metrics: {
+    ...Object.fromEntries(ZERO.map(id => [id, mv(null)])),
+    pe: mv(45.2345), ps: mv(3.1), evEbitda: mv(20), roe: mv(31.456), grossMargin: mv(50.5), operatingMargin: mv(12), netMargin: mv(8.12345),
+    revenueGrowth: mv(37.4), debtToEquity: mv(1.234), currentRatio: mv(1.1), fcfPerShare: mv(12.3456),
+  },
+  peers: [{ today: { pe: 30, ps: 4 } }, { today: { pe: 20, ps: null } }, { today: { pe: null, ps: 2 } }],
+  ...over,
+})
+
+describe('get_fundamentals', () => {
+  it('reads the asset page and returns a compact reading: metrics with their date, the two answers, the peers median', async () => {
+    h.getAssetPage.mockResolvedValue(assetPage())
+    const r: any = await executeTool('get_fundamentals', { ticker: 'meli' }, idle())
+
+    expect(h.getAssetPage).toHaveBeenCalledWith('meli')
+    expect(h.createServiceClient).not.toHaveBeenCalled()
+    expect(r).toMatchObject({ ticker: 'MELI', name: 'MercadoLibre', sector: 'Consumo discrecional', price_currency: 'USD' })
+    expect(Object.keys(r.metrics)).toEqual(['pe', 'ps', 'ev_ebitda', 'roe', 'gross_margin', 'operating_margin', 'net_margin', 'revenue_growth', 'debt_to_equity', 'current_ratio', 'fcf_per_share'])
+    expect(r.metrics.pe).toEqual({ value: 45.23, as_of: '2026-09-30' })
+    expect(r.metrics.net_margin).toEqual({ value: 8.12, as_of: '2026-09-30' })
+    expect(r.metrics.fcf_per_share.value).toBe(12.35)
+    expect(r.peers_median).toEqual({ pe: 25, ps: 3, count: 2 })
+    expect(r.answers.business).toMatchObject({ tone: 'ok' })
+    expect(r.answers.health).toMatchObject({ tone: 'warn', label: expect.any(String) }) // debt/equity 1.2 and current ratio 1.1: "ojo"
+    expect(r.answers.price).toMatchObject({ tone: expect.any(String) })
+    for (const a of Object.values<any>(r.answers)) expect(typeof a.text).toBe('string')
+    expect(JSON.stringify(r).length).toBeLessThan(3000)
+  })
+
+  it('keeps a missing metric as null with its date, and a peers median needs two peers with the number', async () => {
+    h.getAssetPage.mockResolvedValue(assetPage({
+      metrics: { ...assetPage().metrics, roe: mv(null, null) },
+      peers: [{ today: { pe: 30, ps: 4 } }],
+    }))
+    const r: any = await executeTool('get_fundamentals', { ticker: 'MELI' }, idle())
+    expect(r.metrics.roe).toEqual({ value: null, as_of: null })
+    expect(r.peers_median).toEqual({ pe: null, ps: null, count: 1 })
+  })
+
+  it('says a page without balances is unavailable instead of inventing numbers', async () => {
+    h.getAssetPage.mockResolvedValue(assetPage({ metrics: null, supported: false }))
+    expect(await executeTool('get_fundamentals', { ticker: 'SPY' }, idle())).toEqual({ ticker: 'MELI', name: 'MercadoLibre', unavailable: true })
+  })
+
+  it('clips the third party free text it passes on (name, sector)', async () => {
+    h.getAssetPage.mockResolvedValue(assetPage({ name: 'X'.repeat(500), profile: { sector: 'Y'.repeat(500) } }))
+    const r: any = await executeTool('get_fundamentals', { ticker: 'MELI' }, idle())
+    expect(r.name).toHaveLength(100)
+    expect(r.sector).toHaveLength(100)
+  })
+
+  it('rejects an input without a ticker, and answers a generic error when the page cannot be read', async () => {
+    expect(await executeTool('get_fundamentals', {}, idle())).toEqual({ error: 'Entrada inválida en "ticker".' })
+    expect(h.getAssetPage).not.toHaveBeenCalled()
+    const err = vi.spyOn(console, 'error').mockImplementation(() => {})
+    h.getAssetPage.mockRejectedValue(new Error('yahoo down'))
+    expect(await executeTool('get_fundamentals', { ticker: 'MELI' }, idle())).toEqual({ error: 'No pude leer ese dato.' })
+    expect(err).toHaveBeenCalled()
+  })
+})
+
+const ISIN = 'ARYPF0000012'
+const sched = (n: number) => Array.from({ length: n }, (_, i) => ({ date: `2027-0${i + 1}-01`, payDate: `2027-0${i + 1}-03`, couponPct: 4.5, amortPct: i === n - 1 ? 100 : 0, residualBeforePct: 100 }))
+const onAnalysis = (over: Record<string, unknown> = {}) => ({
+  row: {
+    isin: ISIN, tickerO: 'YMCJO', tickerD: 'YMCJD', issuer: 'YPF S.A.', currency: 'USD', currencyLabel: 'USD MEP', status: 'ok', price: 101.5,
+    ytmPct: 8.1234, mdYears: 3.456, paridadPct: 99.87, currentYieldPct: 8.9, spreadBp: 312.6, nextPayDate: '2027-02-03', nextPayAmountPct: 4.5, maturityDate: '2027-09-01',
+    ...over,
+  },
+  // Two flows before the next payment (one paid, one this month's): the next six come from the next payment on.
+  detail: { asOf: '2026-12-05', schedule: [{ date: '2026-11-01', payDate: '2026-11-03', couponPct: 4.5, amortPct: 0, residualBeforePct: 100 }, ...sched(8)] },
+})
+const catalog = (analyses: unknown[]) => ({ analyses, asOf: '2026-12-05', stale: false, prices: { ok: true, quiet: false, fetchedAt: null } })
+
+describe('get_on_details', () => {
+  it('reads one ON by ISIN: issuer, TIR, duration, parity, yield, spread, next payment and the next 6 schedule rows', async () => {
+    h.loadOnAnalyses.mockResolvedValue(catalog([onAnalysis()]))
+    const ctx = idle()
+    const r: any = await executeTool('get_on_details', { ticker_or_isin: ISIN.toLowerCase() }, ctx)
+
+    expect(h.loadOnAnalyses).toHaveBeenCalledWith(ctx.supabase, { isin: ISIN })
+    expect(r).toMatchObject({
+      isin: ISIN, ticker: 'YMCJO', issuer: 'YPF S.A.', currency: 'USD MEP', maturity_date: '2027-09-01', status: 'ok', price: 101.5,
+      tir_pct: 8.12, modified_duration_years: 3.46, parity_pct: 99.87, current_yield_pct: 8.9, spread_bp: 313,
+      next_payment: { date: '2027-02-03', amount_pct: 4.5 }, as_of: '2026-12-05',
+    })
+    expect(r.schedule).toHaveLength(6)
+    expect(r.schedule[0]).toEqual({ date: '2027-02-01', pay_date: '2027-02-03', coupon_pct: 4.5, amort_pct: 0, residual_before_pct: 100 })
+    expect(r.schedule.map((s: any) => s.pay_date)).toEqual(['2027-02-03', '2027-03-03', '2027-04-03', '2027-05-03', '2027-06-03', '2027-07-03'])
+  })
+
+  it('finds an ON by ticker in the whole catalog', async () => {
+    h.loadOnAnalyses.mockResolvedValue(catalog([onAnalysis({ isin: 'ARXXX0000019', tickerO: 'OTRA', tickerD: 'OTRAD' }), onAnalysis()]))
+    const ctx = idle()
+    const r: any = await executeTool('get_on_details', { ticker_or_isin: 'ymcjd' }, ctx)
+    expect(h.loadOnAnalyses).toHaveBeenCalledWith(ctx.supabase, {})
+    expect(r.isin).toBe(ISIN)
+  })
+
+  it('keeps nulls for what Warren cannot compute (no price) and has no schedule without a next payment', async () => {
+    h.loadOnAnalyses.mockResolvedValue(catalog([onAnalysis({ status: 'no-price', price: null, ytmPct: null, mdYears: null, paridadPct: null, currentYieldPct: null, spreadBp: null, nextPayDate: null, nextPayAmountPct: null })]))
+    const r: any = await executeTool('get_on_details', { ticker_or_isin: ISIN }, idle())
+    expect(r).toMatchObject({ status: 'no-price', price: null, tir_pct: null, modified_duration_years: null, spread_bp: null, next_payment: null, schedule: [] })
+  })
+
+  it('says an unknown ON is not found, rejects a missing input and answers a generic error when the catalog fails', async () => {
+    h.loadOnAnalyses.mockResolvedValue(catalog([]))
+    expect(await executeTool('get_on_details', { ticker_or_isin: ISIN }, idle())).toEqual({ error: 'No encontré esa ON en el catálogo.' })
+    expect(await executeTool('get_on_details', {}, idle())).toEqual({ error: 'Entrada inválida en "ticker_or_isin".' })
+    const err = vi.spyOn(console, 'error').mockImplementation(() => {})
+    h.loadOnAnalyses.mockRejectedValue(new Error('db'))
+    expect(await executeTool('get_on_details', { ticker_or_isin: ISIN }, idle())).toEqual({ error: 'No pude leer ese dato.' })
+    expect(err).toHaveBeenCalled()
   })
 })
 
