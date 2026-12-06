@@ -106,6 +106,36 @@ export function buildSystemPrompt(context?: ChatContext, canary?: string): strin
   return lines.join('\n')
 }
 
+/** One ai_usage row per provider call (odd/tasks/ai-experience.md S8), best effort: a failure never changes the answer.
+ *  `chatId` is null for a call outside a chat (the daily summary, T7). */
+export async function recordAiUsage(o: {
+  supabase: SupabaseClient
+  userId: string
+  chatId: string | null
+  settings: AiSettings
+  kind: 'classifier' | 'answer'
+  usage: TokenUsage | undefined
+}): Promise<void> {
+  const { usage, settings } = o
+  if (!usage) return
+  try {
+    // Dollars (S9): what the provider reported; else, for Claude, an estimate from the public price table (charged = list);
+    // else null ("sin precio"). A reported value is never mixed with an estimate.
+    const reported = usage.costUsd !== undefined || usage.listCostUsd !== undefined
+    const estimate = !reported && settings.provider === 'anthropic' ? anthropicCost(settings.model, usage.inputTokens, usage.outputTokens) : null
+    const { error } = await o.supabase.from('ai_usage').insert({
+      user_id: o.userId, chat_id: o.chatId, provider: settings.provider, model: settings.model, kind: o.kind,
+      input_tokens: usage.inputTokens, output_tokens: usage.outputTokens,
+      cost_usd: reported ? usage.costUsd ?? null : estimate,
+      list_cost_usd: reported ? usage.listCostUsd ?? null : estimate,
+      cost_estimated: estimate !== null,
+    })
+    if (error) throw error
+  } catch {
+    console.error('[ai usage] insert failed') // no content, no key, not even the database's message
+  }
+}
+
 // ---- history ----
 
 type StoredRow = { role: string; content: unknown }
@@ -227,26 +257,8 @@ export async function* streamAssistant(o: StreamAssistantOptions): AsyncGenerato
     if (error) console.error('[ai chat] could not bump the chat', error) // the messages are saved: not worth failing the answer
   }
 
-  /** One ai_usage row per provider call (odd/tasks/ai-experience.md S8), best effort: a failure never changes the answer. */
-  const recordUsage = async (kind: 'classifier' | 'answer', usage: TokenUsage | undefined) => {
-    if (!usage) return
-    try {
-      // Dollars (S9): what the provider reported; else, for Claude, an estimate from the public price table (charged = list);
-      // else null ("sin precio"). A reported value is never mixed with an estimate.
-      const reported = usage.costUsd !== undefined || usage.listCostUsd !== undefined
-      const estimate = !reported && settings.provider === 'anthropic' ? anthropicCost(settings.model, usage.inputTokens, usage.outputTokens) : null
-      const { error } = await supabase.from('ai_usage').insert({
-        user_id: userId, chat_id: chatId, provider: settings.provider, model: settings.model, kind,
-        input_tokens: usage.inputTokens, output_tokens: usage.outputTokens,
-        cost_usd: reported ? usage.costUsd ?? null : estimate,
-        list_cost_usd: reported ? usage.listCostUsd ?? null : estimate,
-        cost_estimated: estimate !== null,
-      })
-      if (error) throw error
-    } catch {
-      console.error('[ai usage] insert failed') // no content, no key, not even the database's message
-    }
-  }
+  const recordUsage = (kind: 'classifier' | 'answer', usage: TokenUsage | undefined) =>
+    recordAiUsage({ supabase, userId, chatId, settings, kind, usage })
 
   /** The retraction is stored instead of the text; nothing is emitted when the client has left. */
   const retract = async function* (): AsyncGenerator<ChatEvent> {
