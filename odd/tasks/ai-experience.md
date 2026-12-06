@@ -278,3 +278,6 @@ Recon (L11):
   - Before deploy:
     - the owner applies the final 058 in the Supabase SQL Editor;
     - the live `npm run eval:ai` with the owner's OpenCode Go key confirms that `stream_options` is accepted.
+- L15 (2026-12-05) The stop hook asked for the selectorless STATUS. It returned START for the whole range `1ab23fa..a49895e` (lineage `review-ee65de4b88ba525e`), which the parent ran unchanged. It stopped at preflight with `lens_context_budget_exceeded`, `next_action: stop`, no authority created and no consent prompt.
+  - The range is covered by the slices in L13.
+  - The only part not yet reviewed, `0dfa225..HEAD` (the `id` tie-break, the 390px CSS fix and docs; 50 lines), assessed medium and not due (`under_budget`).
