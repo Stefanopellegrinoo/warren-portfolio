@@ -44,7 +44,7 @@ Every new use keeps the guardrails (`odd/tasks/ai-guardrails.md`): user-typed te
 | T4a | S8 (server; Risk item 2: a new table under RLS) | writer, after T2f | done (L13) | commits 47444b8..7e751a1, 133e940..0dfa225 + tie-break; review `review-da8c50004f70c45d`, `review-1dc5a586b6a1bb82` |
 | T3 | S3–S6 | phase B: plan each use (design + spec details) after T2 ships | done (L18) | order and data decisions |
 | T6 | S3, S5 | writer (branch `feat/ai-uses`, stacked on PR #76) | done (L19) | commits 7212c6d, 9a81478, 9aff3d4, 59eddde |
-| T7 | S4 | daily summary: design (above), then writer | in progress | |
+| T7 | S4 | daily summary: design (above), then writer | done (L20) | commits 0e0bb24..2bc61c3, 0166aac, 45ffacf; review `review-342d9f455656a9de` |
 | T8 | S6 | search: sector and period data, then the filter | pending | |
 
 ### T2 design (parent, binding for the writers)
@@ -505,3 +505,26 @@ Owner (L18): "Sí, sector y variación por período (recomendado)". The model ne
     - The "Explicar" question shows the whole definition in the user's bubble, as specified. A short visible question with the definition sent as hidden context would read better (owner decision).
     - Sharpe, volatility and drawdown (`RiskMetricsRow.tsx`) have no button.
     - With the panel open at 1440, the Resumen grid squeezes "Costo + caja", because of the grid's viewport breakpoint.
+- L20 (2026-12-06) T7 done.
+  - Built by a writer, each part RED then GREEN:
+    - migration 060 and `scripts/ai-summary-rls-proof.sh`, 34 PASS (0e0bb24);
+    - `generateDailySummary` and an exported `recordAiUsage` (81464dd);
+    - `GET /api/ai/summary` (23403db);
+    - `DailySummaryCard` after `ValueSection` (2bc61c3).
+  - The first dispatch stopped because the safety policy blocked reading the skill files outside the repo. The relaunch carried the UX checklist in the task.
+  - Full suite at 2bc61c3: 4913/4913; three RLS proofs ALL ASSERTIONS PASSED.
+  - Native review (`8ef0fef..2bc61c3`), escalated as item 2, lenses risk, resilience and reliability: APPROVED (`review-342d9f455656a9de`).
+  - Advisories fixed by a writer (0166aac), each RED then GREEN:
+    - one Argentina day, read by the route and passed in;
+    - holidays closed, through the existing `isBusinessDay` in `src/lib/ar-calendar.ts`;
+    - a rejected rate limiter gives the graceful error;
+    - the generation catch logs only the error's name.
+  - Advisories not fixed:
+    - generation failures return HTTP 200 with `status: 'error'`, by contract;
+    - a generation that times out keeps running, bounded by the rate limit;
+    - a cash-only account hits the rate limit after 10 loads in a minute.
+  - Visual check by a writer: 40 screenshots at 1440 and 390, light and dark, every state.
+    - One gap: figures split across lines at 390. Fixed in 45ffacf with non-breaking spaces before `RichText`.
+    - The parent viewed 390 dark, 1440 light and the loading state. Clean.
+  - Full suite at 45ffacf: 4919 passed. The one file that failed was `holdings-filter.test.ts`, created by the parent during the run, before its module existed. It passes 10/10 since 7415a13.
+  - T8 starts from the contract `src/lib/ai/holdings-filter.ts` (7415a13), shared by the server and the UI writers.
