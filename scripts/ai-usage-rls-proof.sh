@@ -22,6 +22,7 @@ ALTER DEFAULT PRIVILEGES IN SCHEMA public GRANT ALL ON TABLES TO anon, authentic
 INSERT INTO auth.users VALUES ('aaaaaaaa-0000-0000-0000-000000000001'),('bbbbbbbb-0000-0000-0000-000000000002');
 \i /m/057_ai_assistant.sql
 \i /m/058_ai_usage.sql
+\i /m/059_ai_usage_cost.sql
 
 -- assertion helpers (SECURITY INVOKER: they run as whichever role is active)
 CREATE FUNCTION expect_fail(label text, stmt text, needle text DEFAULT '') RETURNS void LANGUAGE plpgsql AS $$

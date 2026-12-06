@@ -120,6 +120,7 @@ describe('GET /api/ai/plan', () => {
     expect(headers.get('user-agent')).toBe('warren/1.0')
     expect(init.method ?? 'GET').toBe('GET')
     expect(init.signal).toBeInstanceOf(AbortSignal)
+    expect(init.redirect).toBe('error') // the Bearer key never follows a redirect
     expect(timeout).toHaveBeenCalledWith(10_000)
   })
 
