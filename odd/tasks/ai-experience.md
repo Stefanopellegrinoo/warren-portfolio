@@ -26,6 +26,15 @@ Runner: vitest (`npm test`), `npm run type-check`, `npm run lint`; browser scree
   - OpenCode Go amounts come from the provider. Claude amounts are estimated from Anthropic's public prices, marked "estimado". A model missing from the table shows "sin precio".
   - For OpenCode Go, a "Tu plan" card shows the live 5-hour, weekly and monthly meters, with their reset times.
 
+- S10 The asset page helps analyse the company, mostly without AI. L22:
+  - "no banque que este en cada dato, pense que linibas a poner mas en la ficha de ons y acciomes para ayudar al usuario a entender el balance, podwr analizar bien la accion";
+  - "lo unico es que hay datos que se pueden responder sin la ia, la ia mo va para todo, seamos inteligiemtes con esti";
+  - answer: "Lectura del balance sin IA (recomendado)" ("Warren calcula los indicadores clave (deuda sobre patrimonio, márgenes, crecimiento, liquidez, P/E contra su sector) y los marca bien / ojo / mal con una explicación fija de qué mide cada uno. Instantáneo y sin gastar cuota.").
+- S11 AI analysis on demand. L22: "Análisis con IA a pedido" ("Un botón "Analizar con IA" que junta esos indicadores en una lectura: fortalezas, riesgos y qué mirar. Solo cuando lo pedís, y queda guardado hasta que salga el próximo balance.").
+- S12 The chat knows the asset page. L22: "Que el chat conozca la ficha" ("Al preguntar desde la ficha, el asistente tiene los datos del balance de ese activo para que puedas repreguntar").
+- S13 ONs. L22: "ONs: indicadores de la ON y del emisor" ("TIR, duration, próximos cupones y amortizaciones calculados por Warren, más la salud del emisor (deuda, caja, capacidad de pago). La IA solo si pedís el análisis.").
+- S5 is withdrawn. L22: "Sacarlo de todos lados (recomendado)" ("Se va el botón de cada número. Si querés saber de dónde sale algo, lo preguntás en el chat como cualquier otra cosa.").
+
 Every new use keeps the guardrails (`odd/tasks/ai-guardrails.md`): user-typed text goes through the classifier, and every model answer goes through the output rail. Each phase-B use adds its cases to `npm run eval:ai`.
 
 ## Tasks
@@ -548,3 +557,6 @@ Owner (L18): "Sí, sector y variación por período (recomendado)". The model ne
     - two concurrent `loadInsights` runs per search on a cold cache;
     - a ticker with no bars logs one cache warning per call;
     - the "Explicar" bubble shows the whole definition (owner decision pending).
+- L22 (2026-12-06, user) After the phase B report the owner wrote: "no banque que este en cada dato, pense que linibas a poner mas en la ficha de ons y acciomes para ayudar al usuario a entender el balance, podwr analizar bien la accion". Then: "banca mabdame decuekta eso, lo unico es que hay datos que se pueden responder sin la ia, la ia mo va para todo, seamos inteligiemtes con esti".
+  - Answers: all four asset-page options (S10–S13); "Explicar" removed everywhere (S5 withdrawn).
+  - Principle for this phase: what Warren can compute deterministically is computed, with fixed explanations and no model call. The model only interprets, and only on request.
