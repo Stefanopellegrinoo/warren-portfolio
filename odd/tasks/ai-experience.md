@@ -269,3 +269,12 @@ Recon (L11):
     - a PostgREST `max-rows` below 1000 would end paging early;
     - tokens of a retracted text step are not recorded;
     - `stream_options` must be confirmed with the live eval on OpenCode Go before deploy.
+- L14 (2026-12-05) Visual check of S7 and S8 by the parent.
+  - The scratch preview was synced to HEAD, and its mock gained `/api/ai/usage` and quote `source`. Screenshots were taken through `http://100.81.177.86:3107` at 1440 and 390px, with no page errors.
+  - Fuentes: one collapsed line, "Fuentes · Yahoo Finance · cotizaciones de hace 3 h", that opens the quote cards. The opened cards can land under the composer and need a scroll; accepted.
+  - Estadísticas at 1440 matches the design: tiles, stacked bars, the table by model, the note.
+  - At 390 the page was 440px wide: the `grid` root of `UsageStats` grew to the table's minimum width. Fixed in 261053f with `grid-cols-[minmax(0,1fr)]`; the page is now 390 and the table scrolls inside its card. CSS only, so it was verified by measurement and screenshot (`docW=390`); the asistente tests pass 33/33.
+  - Full suite at 345cf55: 4671/4671, lint 0 errors.
+  - Before deploy:
+    - the owner applies the final 058 in the Supabase SQL Editor;
+    - the live `npm run eval:ai` with the owner's OpenCode Go key confirms that `stream_options` is accepted.
