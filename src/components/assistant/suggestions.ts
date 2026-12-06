@@ -21,17 +21,20 @@ export function pageLabel(pathname: string): { text: string; known: boolean } {
   return item ? { text: item.label, known: true } : { text: 'esta página', known: false }
 }
 
+/** The question an asset's "Preguntar a Warren" asks, and the first suggestion on its page. */
+export const howIsTicker = (ticker: string) => `¿Cómo viene ${short(ticker)} en mi cartera?`
+
 const DEFAULT = ['¿Cómo viene mi cartera hoy?', '¿Qué posición pesa más?', 'Avisame si GGAL cae 5%']
 
 export function suggestionsFor(pathname: string, chartSymbol: string): string[] {
   const ticker = assetTicker(pathname)
   if (ticker) {
     const t = short(ticker)
-    return [`¿Cómo viene ${t} en mi cartera?`, `¿Qué alertas tengo para ${t}?`, `Avisame si ${t} cae 5%`]
+    return [howIsTicker(ticker), `¿Qué alertas tengo para ${t}?`, `Avisame si ${t} cae 5%`]
   }
   if (pathname.startsWith('/trading')) {
     const t = chartSymbol ? short(chartSymbol) : ''
-    return ['¿Qué alertas tengo cerca de este precio?', ...(t ? [`¿Cómo viene ${t} en mi cartera?`, `Avisame si ${t} cae 5%`] : [])]
+    return ['¿Qué alertas tengo cerca de este precio?', ...(t ? [howIsTicker(chartSymbol), `Avisame si ${t} cae 5%`] : [])]
   }
   if (pathname.startsWith('/history')) return ['¿Cuánto compré este mes?', '¿Cuál fue mi mejor operación cerrada?', '¿Cómo viene mi cartera hoy?']
   return DEFAULT
