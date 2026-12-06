@@ -7,7 +7,6 @@ import ShareList from '@/components/charts/ShareList'
 import ChartPlaceholder from '@/components/charts/ChartPlaceholder'
 import { signed } from '@/components/charts/tokens'
 import { SectionHead } from '@/components/resumen/ui'
-import { explainQuestion, statsDefinition, type StatsKpi, type StatsScope } from '@/lib/ai/explain'
 import { formatUSD, formatPct, formatNumber } from '@/lib/utils'
 
 export interface StatData {
@@ -63,10 +62,10 @@ const STATUS: Record<string, string> = { OPEN: 'posición abierta', CLOSED: 'ven
 const empty = 'flex h-[300px] items-center text-sm text-ink-3 max-[819px]:h-auto max-[819px]:py-8'
 const ASSET_BARS = 15
 
-function Trade({ label, trade, none = 'Sin operaciones', explain }: { label: string; trade: StatData['biggestWinner']; none?: string; explain: (shown: string) => string }) {
-  if (!trade) return <KpiCard label={label} value="—" tone="muted" explain={explain('—')}>{none}</KpiCard>
+function Trade({ label, trade, none = 'Sin operaciones' }: { label: string; trade: StatData['biggestWinner']; none?: string }) {
+  if (!trade) return <KpiCard label={label} value="—" tone="muted">{none}</KpiCard>
   return (
-    <KpiCard label={label} value={signed(trade.pnl)} tone={toneOfResult(trade.pnl)} explain={explain(`${usd(trade.pnl)} (${formatPct(trade.pnl_pct)}), ${trade.ticker}, ${STATUS[trade.status] ?? trade.status}`)}>
+    <KpiCard label={label} value={signed(trade.pnl)} tone={toneOfResult(trade.pnl)}>
       {trade.ticker} ({formatPct(trade.pnl_pct)}) · {STATUS[trade.status] ?? trade.status}
     </KpiCard>
   )
@@ -77,17 +76,11 @@ export function largestResults<T extends { pnl: number }>(rows: T[], n: number):
   return [...rows].sort((a, b) => Math.abs(b.pnl) - Math.abs(a.pnl)).slice(0, n).sort((a, b) => b.pnl - a.pnl)
 }
 
-/** The dollar amounts of these tabs, as the question names them: the statistics endpoints work in dollars. */
-const usd = (n: number) => `US$ ${signed(n)}`
-
 const days = (n: number | null) => (n === null ? '—' : `${n} días`)
 const average = (n: number | null) => (n === null ? '—' : signed(n))
 
 export default function DetailedStats({ data, assetLabel }: { data: StatData; assetLabel: string }) {
   const chartData = largestResults(data.allPnLs, ASSET_BARS)
-  // "Explicar" on each KPI (odd/tasks/ai-experience.md T6, S5): the figure as shown, and its definition from src/lib/ai/explain.ts.
-  const scope: StatsScope = data.universe === 'stocks' ? 'stocks' : 'ons'
-  const ask = (kpi: StatsKpi, label: string) => (shown: string) => explainQuestion(label, shown, statsDefinition(kpi, scope))
   const totalPnl = data.realizedPnl + data.openPnl
   const stocks = data.universe === 'stocks'
   const income = data.incomeReceived ?? 0
@@ -114,19 +107,19 @@ export default function DetailedStats({ data, assetLabel }: { data: StatData; as
   return (
     <div className="grid gap-10">
       <dl className="grid grid-cols-4 gap-x-6 gap-y-5 border-b border-line pb-5 max-[1080px]:grid-cols-2">
-        <KpiCard label="Resultado total" value={signed(totalPnl)} tone={toneOfResult(totalPnl)} explain={ask('totalResult', 'Resultado total')(usd(totalPnl))}>
+        <KpiCard label="Resultado total" value={signed(totalPnl)} tone={toneOfResult(totalPnl)}>
           Abierto {signed(data.openPnl)} · realizado {signed(data.realizedPnl)}
         </KpiCard>
-        <KpiCard label="Tasa de acierto" value={winRate} tone={data.winRate === null ? 'muted' : 'neutral'} explain={ask('winRate', 'Tasa de acierto')(winRate)}>
+        <KpiCard label="Tasa de acierto" value={winRate} tone={data.winRate === null ? 'muted' : 'neutral'}>
           {data.winRate === null
             ? 'Sin ventas todavía'
             : `${data.winnersCount} ganadoras y ${data.losersCount} perdedoras de ${data.totalTrades} ventas`}
         </KpiCard>
-        <Trade label="Mejor operación (abierta o venta)" trade={data.biggestWinner} explain={ask('bestOperation', 'Mejor operación (abierta o venta)')} />
-        <Trade label="Peor operación (abierta o venta)" trade={data.biggestLoser} explain={ask('worstOperation', 'Peor operación (abierta o venta)')}
+        <Trade label="Mejor operación (abierta o venta)" trade={data.biggestWinner} />
+        <Trade label="Peor operación (abierta o venta)" trade={data.biggestLoser}
           none={data.biggestWinner ? 'Ninguna con pérdida' : undefined} />
         {income > 0 && (
-          <KpiCard label={stocks ? 'Dividendos cobrados' : 'Cupones cobrados'} value={signed(income)} tone="ok" explain={ask('income', stocks ? 'Dividendos cobrados' : 'Cupones cobrados')(usd(income))}>
+          <KpiCard label={stocks ? 'Dividendos cobrados' : 'Cupones cobrados'} value={signed(income)} tone="ok">
             Total histórico. Incluidos en el resultado realizado.
           </KpiCard>
         )}
@@ -208,17 +201,15 @@ export default function DetailedStats({ data, assetLabel }: { data: StatData; as
           <section aria-labelledby="h-ventas">
             <SectionHead id="h-ventas" title="Ventas" />
             <dl className="grid grid-cols-3 gap-x-6 gap-y-5 pt-4 max-[819px]:grid-cols-2">
-              <KpiCard label="Cantidad de ventas" value={String(data.totalTrades)} explain={ask('salesCount', 'Cantidad de ventas')(String(data.totalTrades))} />
+              <KpiCard label="Cantidad de ventas" value={String(data.totalTrades)} />
               <KpiCard label="Ganancia promedio" value={average(data.avgWin)}
-                tone={data.avgWin === null ? 'muted' : toneOfResult(data.avgWin)}
-                explain={ask('avgWin', 'Ganancia promedio')(data.avgWin === null ? '—' : usd(data.avgWin))}>Por venta con ganancia</KpiCard>
+                tone={data.avgWin === null ? 'muted' : toneOfResult(data.avgWin)}>Por venta con ganancia</KpiCard>
               <KpiCard label="Pérdida promedio" value={average(data.avgLoss)}
-                tone={data.avgLoss === null ? 'muted' : toneOfResult(data.avgLoss)}
-                explain={ask('avgLoss', 'Pérdida promedio')(data.avgLoss === null ? '—' : usd(data.avgLoss))}>Por venta con pérdida</KpiCard>
-              <KpiCard label="Factor de beneficio" value={profitFactorLabel} tone={profitFactorTone} explain={ask('profitFactor', 'Factor de beneficio')(profitFactorLabel)}>
+                tone={data.avgLoss === null ? 'muted' : toneOfResult(data.avgLoss)}>Por venta con pérdida</KpiCard>
+              <KpiCard label="Factor de beneficio" value={profitFactorLabel} tone={profitFactorTone}>
                 Ganancias brutas sobre pérdidas brutas
               </KpiCard>
-              <KpiCard label="Tenencia promedio" value={days(data.avgHoldingDays)} tone={data.avgHoldingDays === null ? 'muted' : 'neutral'} explain={ask('holding', 'Tenencia promedio')(days(data.avgHoldingDays))}>
+              <KpiCard label="Tenencia promedio" value={days(data.avgHoldingDays)} tone={data.avgHoldingDays === null ? 'muted' : 'neutral'}>
                 Desde la primera compra de la posición hasta la venta · mínima {days(data.minHoldingDays)} · máxima {days(data.maxHoldingDays)}
               </KpiCard>
             </dl>

@@ -215,8 +215,7 @@ export default function DashboardPage() {
       {/* The chart and the movements ask with the page: while the summary loads, the holdings show a skeleton beside them. */}
       {(summary ? !isEmpty : !loadError) && (
         <div className="grid gap-8">
-          {/* explain: which headline() branch and currency made the figures, so "Explicar" names the right formula (S5) */}
-          {figures && <ValueSection figures={figures} explain={{ hasViews: views !== null, currency }} />}
+          {figures && <ValueSection figures={figures} />}
 
           {/* The assistant's summary of today (S4): asks once per page load, hidden when there is nothing to say. */}
           {figures && <DailySummaryCard />}
