@@ -46,6 +46,9 @@ async function fetchSummary(): Promise<State> {
 const dayLabel = (day: string) =>
   new Date(`${day}T12:00:00Z`).toLocaleDateString('es-AR', { weekday: 'long', day: 'numeric', month: 'long', timeZone: 'UTC' })
 
+/** Keeps a figure whole on a narrow screen: "US$ +72,90" and "+2,1 %" never split across two lines. */
+const keepFigures = (text: string) => text.replace(/(US\$|USD|ARS|\$) (?=[+\-−]?\d)/g, '$1\u00a0').replace(/(\d) %/g, '$1\u00a0%')
+
 function Skeleton() {
   return (
     <div className="mt-3 grid gap-2" aria-hidden="true">
@@ -107,7 +110,7 @@ export default function DailySummaryCard() {
         )}
         {state.kind === 'ready' && (
           <>
-            <div className="mt-3 min-w-0 text-sm leading-relaxed"><RichText text={state.summary.text} /></div>
+            <div className="mt-3 min-w-0 text-sm leading-relaxed"><RichText text={keepFigures(state.summary.text)} /></div>
             <div className="mt-4 flex flex-wrap items-center justify-between gap-x-4 gap-y-2 border-t border-line pt-3">
               <p className="min-w-0 text-[13px] text-ink-3">Lo armó tu asistente con {state.summary.model} · se renueva mañana</p>
               <button type="button" onClick={e => askAssistant(QUESTION, e.currentTarget)} className={BUTTON}>Preguntar más</button>
