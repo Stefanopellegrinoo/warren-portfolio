@@ -7,6 +7,7 @@ import { METRICS, type MetricId } from '@/lib/fundamentals/catalog'
 import { formatMetric, periodLabel } from '@/lib/fundamentals/explain'
 import { businessAnswer, countryName, healthAnswer, priceAnswer, sectorName, spoken, type Answer, type Tone } from '@/lib/fundamentals/summary'
 import { tag, type TagTone } from '@/components/ons/ui'
+import { AnalysisCard } from './AnalysisCard'
 import { argentinaDate, cn, formatNumber } from '@/lib/utils'
 
 // min-w-0: a grid item never widens the page past its column; wide content (the results table) scrolls inside.
@@ -232,6 +233,8 @@ export function ResumenTab({ page, onOpen }: { page: AssetPage; onOpen: (id: Met
         </p>
       )}
       {company.some((r) => r.v) && <Card title="La empresa"><Facts rows={company} /></Card>}
+      {/* On request only (T9b): a company without balances has nothing to analyse. */}
+      {page.metrics && <AnalysisCard ticker={page.ticker} className="lg:col-span-2" />}
     </div>
   )
 }

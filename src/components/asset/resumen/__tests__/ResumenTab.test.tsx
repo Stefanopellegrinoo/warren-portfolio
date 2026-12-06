@@ -186,4 +186,21 @@ describe('ResumenTab', () => {
 
     expect(text(card(el, 'Resultados'))).toContain('Todavía no hay fecha para sus próximos resultados.')
   })
+
+  it('ends with the "Análisis con IA" card (T9b), full width, reading the stored analysis of the ticker; none without balances', async () => {
+    const fetchMock = vi.fn(async () => new Response(JSON.stringify({ status: 'none' }), { status: 200 }))
+    vi.stubGlobal('fetch', fetchMock)
+    try {
+      const { el } = await mount(page())
+      const sections = [...el.querySelectorAll('section')]
+      expect(text(sections.at(-1)!.querySelector('h3'))).toBe('Análisis con IA')
+      expect(sections.at(-1)!.className).toContain('lg:col-span-2')
+      expect(fetchMock).toHaveBeenCalledWith('/api/ai/asset-analysis?ticker=MELI')
+      document.body.innerHTML = ''
+      fetchMock.mockClear()
+      const bare = await mount(page({ metrics: null }))
+      expect(card(bare.el, 'Análisis con IA')).toBeUndefined()
+      expect(fetchMock).not.toHaveBeenCalled()
+    } finally { vi.unstubAllGlobals() }
+  })
 })
