@@ -36,7 +36,7 @@ describe('AlertProposalCard', () => {
     const { el, calls } = await mount('pending', () => json({}))
     expect(el.textContent).toContain('GGAL')
     expect(el.textContent).toContain('Baja de 6.000,00')
-    expect([...el.querySelectorAll('button')].map(b => b.textContent)).toEqual(['Crear alerta', 'Cancelar'])
+    expect([...el.querySelectorAll('button')].map(b => b.textContent)).toEqual(['Cancelar', 'Crear alerta'])
     await flush()
     expect(calls).toEqual([])
   })
@@ -75,7 +75,7 @@ describe('AlertProposalCard', () => {
       return init?.method === 'POST' ? json({ alert: { id: 'a1' } }, 201) : new Response(null, { status: 204 })
     }))
     await act(async () => { buttons(el).find(b => b.textContent === 'Crear alerta')!.click() })
-    expect(enabled(el)).toEqual([['Crear alerta', false], ['Cancelar', false]])
+    expect(enabled(el)).toEqual([['Cancelar', false], ['Creando', false]])
     await act(async () => { release(); await new Promise(r => setTimeout(r, 0)) })
     await flush()
     expect(el.textContent).toContain('Alerta creada')
@@ -95,7 +95,7 @@ describe('AlertProposalCard', () => {
     await click('Crear alerta')
     expect(calls).toEqual([{ url: PATCH_URL, method: 'PATCH', body: { status: 'created' } }])
     expect(el.querySelector('[role="alert"]')?.textContent).toBe('Algo falló')
-    expect(enabled(el)).toEqual([['Crear alerta', true], ['Cancelar', true]])
+    expect(enabled(el)).toEqual([['Cancelar', true], ['Crear alerta', true]])
   })
 
   it('a claim network failure shows the generic message, calls no POST and stays pending', async () => {
@@ -103,7 +103,7 @@ describe('AlertProposalCard', () => {
     await click('Crear alerta')
     expect(calls.map(c => c.method)).toEqual(['PATCH'])
     expect(el.querySelector('[role="alert"]')?.textContent).toBe('No se pudo crear la alerta.')
-    expect(enabled(el)).toEqual([['Crear alerta', true], ['Cancelar', true]])
+    expect(enabled(el)).toEqual([['Cancelar', true], ['Crear alerta', true]])
   })
 
   // The POST answered 4xx (validation, rate limit): the alert certainly was not created, so the claim is reverted.
@@ -116,7 +116,7 @@ describe('AlertProposalCard', () => {
       { url: PATCH_URL, method: 'PATCH', body: { status: 'pending' } },
     ])
     expect(el.querySelector('[role="alert"]')?.textContent).toBe(error)
-    expect(enabled(el)).toEqual([['Crear alerta', true], ['Cancelar', true]])
+    expect(enabled(el)).toEqual([['Cancelar', true], ['Crear alerta', true]])
     expect(toast.success).not.toHaveBeenCalled()
   })
 
@@ -145,7 +145,7 @@ describe('AlertProposalCard', () => {
     await click('Crear alerta')
     expect(calls.map(c => c.method)).toEqual(['PATCH', 'POST', 'PATCH'])
     expect(el.querySelector('[role="alert"]')?.textContent).toBe('Límite de alertas')
-    expect(enabled(el)).toEqual([['Crear alerta', true], ['Cancelar', true]])
+    expect(enabled(el)).toEqual([['Cancelar', true], ['Crear alerta', true]])
   })
 
   it('cancel PATCHes cancelled and creates nothing', async () => {
@@ -162,5 +162,77 @@ describe('AlertProposalCard', () => {
     expect(el.textContent).toContain('GGAL')
     expect(el.querySelectorAll('button')).toHaveLength(0)
     expect(calls).toEqual([])
+  })
+})
+
+describe('AlertProposalCard: states of the design', () => {
+  const buttons = (el: HTMLElement) => [...el.querySelectorAll('button')]
+  const card = (el: HTMLElement) => el.querySelector<HTMLElement>('[role="group"]')!
+  const badge = (el: HTMLElement) => el.querySelector('[data-badge]')?.textContent
+
+  it('sin crear: a "Sin crear" warn badge, the rows and the promise that nothing exists yet', async () => {
+    const { el } = await mount('pending', () => json({}))
+    expect(el.querySelector('header')!.textContent).toContain('Propuesta de alerta')
+    expect(badge(el)).toBe('Sin crear')
+    expect(el.querySelector('[data-badge]')!.className).toContain('bg-warn-soft')
+    expect([...el.querySelectorAll('dt')].map(d => d.textContent)).toEqual(['Activo', 'Condición'])
+    expect(el.querySelector('dl')!.textContent).toContain('GGAL')
+    expect(el.textContent).toContain('No se crea nada hasta que confirmes.')
+  })
+
+  it('shows the interval row of an indicator condition', async () => {
+    const { el } = await mount('pending', () => json({}), { ...alert, source: 'price', target: 'ema50.ema50', operator: 'crosses', value: null, timeframe: '1d', periods: { ema50: 50 } })
+    expect([...el.querySelectorAll('dt')].map(d => d.textContent)).toEqual(['Activo', 'Condición', 'Intervalo'])
+  })
+
+  it('creando: the card is busy, the badge says so and the confirm button shows a spinner', async () => {
+    let release!: () => void
+    const gate = new Promise<void>(r => { release = r })
+    const { el } = await mount('pending', () => new Response(null, { status: 204 }))
+    vi.stubGlobal('fetch', vi.fn(async (_url: string, init?: RequestInit) => {
+      await gate
+      return init?.method === 'POST' ? json({ alert: { id: 'a1' } }, 201) : new Response(null, { status: 204 })
+    }))
+    await act(async () => { buttons(el).find(b => b.textContent === 'Crear alerta')!.click() })
+    expect(card(el).getAttribute('aria-busy')).toBe('true')
+    expect(badge(el)).toBe('Creando…')
+    expect(buttons(el).find(b => b.textContent === 'Creando')!.querySelector('svg.animate-spin')).not.toBeNull()
+    await act(async () => { release(); await new Promise(r => setTimeout(r, 0)) })
+    await flush()
+    expect(card(el).getAttribute('aria-busy')).toBeNull()
+  })
+
+  it('creada: an "Activa" ok badge and "Ver en Alertas", a link to the alerts, no buttons', async () => {
+    const { el, click } = await mount('pending', (url, init) => init?.method === 'POST' ? json({ alert: { id: 'a1' } }, 201) : new Response(null, { status: 204 }))
+    await click('Crear alerta')
+    expect(badge(el)).toBe('Activa')
+    expect(el.querySelector('header')!.className).toContain('bg-ok-soft')
+    const link = el.querySelector('a')!
+    expect(link.textContent).toBe('Ver en Alertas')
+    expect(link.getAttribute('href')).toBe('/strategies')
+    expect(el.textContent).toContain('Aparece en tu lista de alertas.')
+    expect(el.querySelectorAll('button')).toHaveLength(0)
+  })
+
+  it('a reopened created proposal links to the alerts too', async () => {
+    const { el } = await mount('created', () => json({}))
+    expect(el.querySelector('a')!.getAttribute('href')).toBe('/strategies')
+  })
+
+  it('cancelada: a neutral header and the message that nothing was created, no link', async () => {
+    const { el } = await mount('cancelled', () => json({}))
+    expect(el.querySelector('header')!.className).toContain('bg-neutral-soft')
+    expect(el.textContent).toContain('No se creó ninguna alerta. Podés pedírmela de nuevo cuando quieras.')
+    expect(el.querySelector('a')).toBeNull()
+  })
+
+  it('error: a danger header over the message (the only role=alert), and the proposal stays', async () => {
+    const { el, click } = await mount('pending', (url, init) => init?.method === 'POST' ? json({ error: 'El valor de la alerta tiene que ser un número' }, 400) : new Response(null, { status: 204 }))
+    await click('Crear alerta')
+    expect(el.querySelector('header')!.className).toContain('bg-danger-soft')
+    expect(el.querySelector('header')!.textContent).toContain('No se pudo crear la alerta')
+    expect(el.querySelectorAll('[role="alert"]')).toHaveLength(1)
+    expect(el.textContent).toContain('Tu propuesta sigue acá.')
+    expect(buttons(el).map(b => b.textContent)).toEqual(['Cancelar', 'Crear alerta'])
   })
 })

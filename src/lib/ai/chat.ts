@@ -5,9 +5,11 @@ import { GENERIC_ERROR } from '@/lib/api/errors'
 import { argentinaDate } from '@/lib/utils'
 import { decryptApiKey } from './crypto'
 import { ADVICE_NOTICE, classifyMessage, REFUSAL, RETRACTION, violatesOutput, type GuardLabel } from './guard'
+import { toDataBlock, type DataBlock } from './data-block'
+import { anthropicCost } from './prices'
 import { streamChat } from './providers'
 import { AI_TOOLS, executeTool } from './tools'
-import type { ChatMessage, ToolCall } from './types'
+import type { ChatMessage, TokenUsage, ToolCall } from './types'
 
 // The chat orchestration behind POST /api/ai/chat (odd/tasks/ai-assistant.md S2–S6, "T3/T4 contract"): rebuilds
 // the history, runs the bounded tool loop against the provider, persists every step with the session client
@@ -33,6 +35,8 @@ export type ChatEvent =
   | { type: 'text'; text: string }
   | { type: 'tool'; name: string }
   | { type: 'alert_proposal'; proposalId: string; alert: unknown }
+  /** The external data a read tool returned, with its source (data-block.ts): from the tool, not the model, so the output rail does not apply. */
+  | ({ type: 'data' } & DataBlock)
   /** The answer shown so far broke the output rules: the panel replaces it with `message`. */
   | { type: 'retract'; message: string }
   | { type: 'done' }
@@ -161,6 +165,8 @@ interface StepResult {
   failure?: string
   /** The output check stopped the provider call: `text` broke the rules. */
   retracted: boolean
+  /** What the provider reported for this call, when it did (S8). */
+  usage?: TokenUsage
 }
 
 interface StepOptions {
@@ -193,6 +199,7 @@ async function* readStep(o: StepOptions): AsyncGenerator<ChatEvent, StepResult> 
           break
         }
       } else if (ev.type === 'tool_call') step.calls.push(ev.call)
+      else if (ev.type === 'done') step.usage = ev.usage
       else if (ev.type === 'error') step.failure = ev.message
     }
   } finally {
@@ -218,6 +225,27 @@ export async function* streamAssistant(o: StreamAssistantOptions): AsyncGenerato
   const touch = async () => {
     const { error } = await supabase.from('ai_chats').update({ updated_at: new Date().toISOString() }).eq('id', chatId).eq('user_id', userId)
     if (error) console.error('[ai chat] could not bump the chat', error) // the messages are saved: not worth failing the answer
+  }
+
+  /** One ai_usage row per provider call (odd/tasks/ai-experience.md S8), best effort: a failure never changes the answer. */
+  const recordUsage = async (kind: 'classifier' | 'answer', usage: TokenUsage | undefined) => {
+    if (!usage) return
+    try {
+      // Dollars (S9): what the provider reported; else, for Claude, an estimate from the public price table (charged = list);
+      // else null ("sin precio"). A reported value is never mixed with an estimate.
+      const reported = usage.costUsd !== undefined || usage.listCostUsd !== undefined
+      const estimate = !reported && settings.provider === 'anthropic' ? anthropicCost(settings.model, usage.inputTokens, usage.outputTokens) : null
+      const { error } = await supabase.from('ai_usage').insert({
+        user_id: userId, chat_id: chatId, provider: settings.provider, model: settings.model, kind,
+        input_tokens: usage.inputTokens, output_tokens: usage.outputTokens,
+        cost_usd: reported ? usage.costUsd ?? null : estimate,
+        list_cost_usd: reported ? usage.listCostUsd ?? null : estimate,
+        cost_estimated: estimate !== null,
+      })
+      if (error) throw error
+    } catch {
+      console.error('[ai usage] insert failed') // no content, no key, not even the database's message
+    }
   }
 
   /** The retraction is stored instead of the text; nothing is emitted when the client has left. */
@@ -260,6 +288,7 @@ export async function* streamAssistant(o: StreamAssistantOptions): AsyncGenerato
 
     const previousAnswer = history.findLast(m => m.role === 'assistant' && m.content)?.content
     const verdict = await classifyMessage({ settings, message: o.message, previousAnswer, sessionId: chatId, signal })
+    await recordUsage('classifier', verdict.usage)
     if ('error' in verdict) {
       yield { type: 'error', message: verdict.error }
       return
@@ -280,7 +309,8 @@ export async function* streamAssistant(o: StreamAssistantOptions): AsyncGenerato
     let executed = 0
 
     for (let step = 0; step < MAX_STEPS; step++) {
-      const { text, calls, failure, retracted } = yield* readStep({ settings, system, messages, chatId, signal, canary })
+      const { text, calls, failure, retracted, usage } = yield* readStep({ settings, system, messages, chatId, signal, canary })
+      await recordUsage('answer', usage)
 
       // The text shown broke the rules: the retraction is what is stored, never the text, and no tool runs.
       if (retracted) {
@@ -297,6 +327,7 @@ export async function* streamAssistant(o: StreamAssistantOptions): AsyncGenerato
       messages.push({ role: 'assistant', content: text, toolCalls: calls })
       const rows: { id?: string; role: 'assistant' | 'tool'; content: unknown }[] = [{ role: 'assistant', content: { text, toolCalls: calls } }]
       const proposals: ChatEvent[] = [] // emitted once the rows are stored: a click must find its row
+      const blocks: ChatEvent[] = [] // the sources (quotes), after the proposals
 
       for (const c of calls) {
         const skip = executed >= MAX_TOOL_CALLS
@@ -310,6 +341,8 @@ export async function* streamAssistant(o: StreamAssistantOptions): AsyncGenerato
         // The proposal id is the row id, not the provider's tool-call id: some providers repeat those across turns.
         const id = randomUUID()
         if (proposal) proposals.push({ type: 'alert_proposal', proposalId: id, alert: r.alert })
+        const block = skip ? null : toDataBlock(c.name, result)
+        if (block) blocks.push({ type: 'data', ...block })
         messages.push({ role: 'tool', toolCallId: c.id, name: c.name, content: JSON.stringify(result) })
         rows.push({ id, role: 'tool', content: { toolCallId: c.id, name: c.name, result, ...(proposal ? { proposal: { status: 'pending' } } : {}) } })
       }
@@ -321,6 +354,7 @@ export async function* streamAssistant(o: StreamAssistantOptions): AsyncGenerato
       }
       await insert(rows)
       yield* proposals
+      yield* blocks
       await touch()
     }
     yield { type: 'error', message: STEP_LIMIT }

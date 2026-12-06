@@ -1,4 +1,4 @@
-import type { ChatMessage, StopReason, StreamEvent, ToolCall, ToolDef } from './types'
+import type { ChatMessage, StopReason, StreamEvent, TokenUsage, ToolCall, ToolDef } from './types'
 
 // Provider registry and one adapter per API family (odd/tasks/ai-assistant.md S2). Adding a provider
 // of an existing family is one entry in PROVIDERS. Formats checked against the providers' docs:
@@ -16,6 +16,8 @@ export interface Provider {
   headers?: Record<string, string>
   /** Header that carries the chat id, for providers that ask for a stable session id. */
   sessionHeader?: string
+  /** GET endpoint of the plan's live usage meters (GET /api/ai/plan); only providers with a plan have one. */
+  planUsageUrl?: string
 }
 
 export const PROVIDERS: Provider[] = [
@@ -36,6 +38,7 @@ export const PROVIDERS: Provider[] = [
     // OpenCode asks other clients for their own user agent and a stable session id per conversation.
     headers: { 'User-Agent': 'warren/1.0' },
     sessionHeader: 'x-opencode-session',
+    planUsageUrl: 'https://opencode.ai/inference/go/v1/usage',
   },
 ]
 
@@ -107,12 +110,26 @@ function parseInput(json: string): { ok: true; input: unknown } | { ok: false } 
 
 const isObject = (v: unknown): v is object => typeof v === 'object' && v !== null
 
+/** A token count the provider sent, or undefined when it is missing or not a count. */
+const count = (v: unknown): number | undefined => (typeof v === 'number' && Number.isInteger(v) && v >= 0 ? v : undefined)
+/** The usage of a call, or undefined when the provider reported neither side; a missing side counts as 0. */
+const usageOf = (input: unknown, output: unknown): TokenUsage | undefined => {
+  const i = count(input), o = count(output)
+  return i === undefined && o === undefined ? undefined : { inputTokens: i ?? 0, outputTokens: o ?? 0 }
+}
+
+/** A dollar amount the provider sent: a finite number in [0, 1e6), else undefined (strings, negatives, NaN, Infinity and
+ *  amounts ai_usage's numeric(12,6) cannot store are ignored, so a bad cost never loses the call's token row). */
+const money = (v: unknown): number | undefined => (typeof v === 'number' && Number.isFinite(v) && v >= 0 && v < 1e6 ? v : undefined)
+
 // Only the fields of the stream events the adapters read; anything else is ignored.
 interface AnthropicEvent {
   type?: string
   index?: number
   content_block?: { type?: string; id?: string; name?: string }
   delta?: { type?: string; text?: string; partial_json?: string; stop_reason?: string }
+  message?: { usage?: { input_tokens?: unknown } }
+  usage?: { output_tokens?: unknown }
 }
 interface ModelEntry {
   id: string
@@ -122,6 +139,7 @@ interface ModelEntry {
 }
 interface OpenAIChunk {
   error?: unknown
+  usage?: { prompt_tokens?: unknown; completion_tokens?: unknown; cost?: unknown; opencode?: { list_cost?: unknown } | null } | null
   choices?: {
     delta?: { content?: unknown; tool_calls?: { index: number; id?: string; function?: { name?: string; arguments?: string } }[] }
     finish_reason?: string | null
@@ -162,6 +180,7 @@ const ANTHROPIC_STOP: Record<string, StopReason> = { end_turn: 'end', tool_use: 
 
 async function* anthropicEvents(body: ReadableStream<Uint8Array>): AsyncGenerator<StreamEvent> {
   const blocks = new Map<number, { id: string; name: string; json: string }>()
+  let inputTokens: unknown
   for await (const data of sseData(body)) {
     let e: AnthropicEvent
     try {
@@ -173,7 +192,8 @@ async function* anthropicEvents(body: ReadableStream<Uint8Array>): AsyncGenerato
     }
     const index = e.index ?? -1
     if (e.type === 'error') return yield { type: 'error', message: STREAM_ERROR }
-    if (e.type === 'content_block_start' && e.content_block?.type === 'tool_use') {
+    if (e.type === 'message_start') inputTokens = e.message?.usage?.input_tokens
+    else if (e.type === 'content_block_start' && e.content_block?.type === 'tool_use') {
       blocks.set(index, { id: e.content_block.id ?? '', name: e.content_block.name ?? '', json: '' })
     } else if (e.type === 'content_block_delta') {
       if (e.delta?.type === 'text_delta' && e.delta.text) yield { type: 'text', text: e.delta.text }
@@ -189,7 +209,8 @@ async function* anthropicEvents(body: ReadableStream<Uint8Array>): AsyncGenerato
       if (!parsed.ok) return yield { type: 'error', message: INVALID_RESPONSE }
       yield { type: 'tool_call', call: { id: b.id, name: b.name, input: parsed.input } }
     } else if (e.type === 'message_delta' && e.delta?.stop_reason) {
-      return yield { type: 'done', stopReason: ANTHROPIC_STOP[e.delta.stop_reason] ?? 'other' }
+      const usage = usageOf(inputTokens, e.usage?.output_tokens)
+      return yield { type: 'done', stopReason: ANTHROPIC_STOP[e.delta.stop_reason] ?? 'other', ...(usage ? { usage } : {}) }
     }
   }
   yield { type: 'error', message: CUT_OFF }
@@ -218,6 +239,9 @@ const OPENAI_STOP: Record<string, StopReason> = { stop: 'end', tool_calls: 'tool
 
 async function* openaiEvents(body: ReadableStream<Uint8Array>): AsyncGenerator<StreamEvent> {
   const calls = new Map<number, { id: string; name: string; args: string }>()
+  // `done` waits for [DONE] or the end of the body: with stream_options.include_usage the usage chunk comes after finish_reason.
+  let stopReason: StopReason | undefined
+  let usage: TokenUsage | undefined
   for await (const data of sseData(body)) {
     if (data.trim() === '[DONE]') break
     let chunk: OpenAIChunk
@@ -228,8 +252,21 @@ async function* openaiEvents(body: ReadableStream<Uint8Array>): AsyncGenerator<S
     } catch {
       continue
     }
-    if (chunk.error) return yield { type: 'error', message: STREAM_ERROR }
-    const choice = chunk.choices?.[0]
+    // An error after the answer finished (stop reason seen) is ignored: the answer stands, `done` follows.
+    if (chunk.error) {
+      if (stopReason !== undefined) break
+      return yield { type: 'error', message: STREAM_ERROR }
+    }
+    if (isObject(chunk.usage)) {
+      const u = usageOf(chunk.usage.prompt_tokens, chunk.usage.completion_tokens)
+      if (u) {
+        // OpenCode Go reports dollars on the same chunk: usage.cost (charged) and usage.opencode.list_cost (list price).
+        const costUsd = money(chunk.usage.cost)
+        const listCostUsd = money(isObject(chunk.usage.opencode) ? chunk.usage.opencode.list_cost : undefined)
+        usage = { ...u, ...(costUsd === undefined ? {} : { costUsd }), ...(listCostUsd === undefined ? {} : { listCostUsd }) }
+      }
+    }
+    const choice = chunk.choices?.[0] // a usage chunk has empty choices
     if (!choice) continue
     const delta = choice.delta ?? {}
     if (typeof delta.content === 'string' && delta.content) yield { type: 'text', text: delta.content }
@@ -240,7 +277,7 @@ async function* openaiEvents(body: ReadableStream<Uint8Array>): AsyncGenerator<S
       c.args += f.function?.arguments ?? ''
       calls.set(f.index, c)
     }
-    if (choice.finish_reason) {
+    if (choice.finish_reason && stopReason === undefined) { // the first finish_reason settles the turn; a repeat emits nothing
       for (const [, c] of [...calls].sort((a, b) => a[0] - b[0])) {
         const parsed = parseInput(c.args)
         if (!parsed.ok) return yield { type: 'error', message: INVALID_RESPONSE }
@@ -248,11 +285,11 @@ async function* openaiEvents(body: ReadableStream<Uint8Array>): AsyncGenerator<S
         yield { type: 'tool_call', call }
       }
       // Some compatible backends (OpenCode Go) end a tool-calling turn with finish_reason 'stop': the calls win, except a cut-off.
-      const stopReason = calls.size && choice.finish_reason !== 'length' ? 'tool_use' : (OPENAI_STOP[choice.finish_reason] ?? 'other')
-      return yield { type: 'done', stopReason }
+      stopReason = calls.size && choice.finish_reason !== 'length' ? 'tool_use' : (OPENAI_STOP[choice.finish_reason] ?? 'other')
     }
   }
-  yield { type: 'error', message: CUT_OFF }
+  if (stopReason === undefined) return yield { type: 'error', message: CUT_OFF }
+  yield { type: 'done', stopReason, ...(usage ? { usage } : {}) }
 }
 
 // ---- public API ----
@@ -296,6 +333,7 @@ function streamRequest(p: Provider, o: StreamChatOptions): { url: string; header
       ...(o.tools.length ? { tools: o.tools.map(t => ({ type: 'function', function: { name: t.name, description: t.description, parameters: t.inputSchema } })) } : {}),
       max_tokens: o.maxTokens ?? DEFAULT_MAX_TOKENS,
       stream: true,
+      stream_options: { include_usage: true },
     },
   }
 }

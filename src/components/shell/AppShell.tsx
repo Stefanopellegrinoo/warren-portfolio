@@ -14,7 +14,7 @@ import ThemeSwitch from './ThemeSwitch'
 import AssetSearch from './AssetSearch'
 import ShellSearch from './ShellSearch'
 import AssistantPanel from '@/components/assistant/AssistantPanel'
-import { useAssistantOpen } from '@/components/assistant/open-state'
+import { assistantOpener, useAssistantBusy, useAssistantOpen } from '@/components/assistant/open-state'
 
 const linkBase =
   'relative flex min-h-8 items-center gap-2 rounded-md px-2 text-ink-2 hover:bg-hover hover:text-ink max-[819px]:min-h-11'
@@ -98,9 +98,11 @@ export default function AppShell({ children, pathnameForTest, iconMenu: asked = 
   // The button that opened the menu takes the focus back when it closes.
   const opener = useRef<HTMLElement | null>(null)
   const closeBtn = useRef<HTMLButtonElement>(null)
-  // The assistant panel (odd/tasks/ai-assistant.md S3): its toggle takes the focus back when it closes.
+  // The assistant panel (odd/tasks/ai-assistant.md S3): the control that opened it takes the focus back when it closes.
+  // While an answer streams in the closed panel the openers show a dot.
   const [assistantOpen, setAssistantOpen] = useAssistantOpen()
-  const assistantOpener = useRef<HTMLElement | null>(null)
+  const streaming = useAssistantBusy() && !assistantOpen
+  const assistantLabel = streaming ? 'Preguntar al asistente (respondiendo)' : 'Preguntar al asistente'
   // The portfolio this tab already has; changing section never asks for it again.
   const known = cachedValue<Portfolio>(POSITIONS_KEY)
   const pinned = useSyncExternalStore(subscribePinned, readPinned, () => false)
@@ -122,6 +124,7 @@ export default function AppShell({ children, pathnameForTest, iconMenu: asked = 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'k') { e.preventDefault(); setSearchOpen(true) }
+      if ((e.ctrlKey || e.metaKey) && !e.shiftKey && !e.altKey && e.key.toLowerCase() === 'j') { e.preventDefault(); toggleAssistantRef.current(document.activeElement as HTMLElement | null) }
       if (e.key === 'Escape') setTip(null)
     }
     window.addEventListener('keydown', onKey)
@@ -146,12 +149,15 @@ export default function AppShell({ children, pathnameForTest, iconMenu: asked = 
     opener.current?.focus()
   }
 
-  function toggleAssistant(from: HTMLElement) {
+  function toggleAssistant(from: HTMLElement | null) {
     if (assistantOpen) return closeAssistant()
     assistantOpener.current = from
     setOpenOn(null) // the phone drawer would cover the panel (aside z 30, panel 25)
     setAssistantOpen(true)
   }
+  // Ctrl+J is registered once: it calls the toggle of the latest render.
+  const toggleAssistantRef = useRef(toggleAssistant)
+  toggleAssistantRef.current = toggleAssistant
 
   function closeAssistant() {
     setAssistantOpen(false)
@@ -172,7 +178,7 @@ export default function AppShell({ children, pathnameForTest, iconMenu: asked = 
   }
 
   return (
-    <div className={`grid min-h-dvh grid-cols-[minmax(0,1fr)] max-[819px]:content-start bg-canvas text-ink min-[820px]:grid-cols-[264px_minmax(0,1fr)]${iconMenu ? ' min-[820px]:[[data-menu=icons]_&]:grid-cols-[64px_minmax(0,1fr)]' : ''}`}>
+    <div className={`grid min-h-dvh grid-cols-[minmax(0,1fr)] max-[819px]:content-start bg-canvas text-ink min-[820px]:grid-cols-[264px_minmax(0,1fr)]${iconMenu ? ' min-[820px]:[[data-menu=icons]_&]:grid-cols-[64px_minmax(0,1fr)]' : ''}${assistantOpen ? ' min-[1200px]:grid-cols-[264px_minmax(0,1fr)_440px]' : ''}${assistantOpen && iconMenu ? ' min-[1200px]:[[data-menu=icons]_&]:grid-cols-[64px_minmax(0,1fr)_440px]' : ''}`}>
       <a href="#main" className="sr-only focus:not-sr-only focus:fixed focus:left-3 focus:top-3 focus:z-[60] focus:rounded-md focus:bg-surface focus:px-3 focus:py-2 focus:shadow-pop">
         Saltar al contenido
       </a>
@@ -202,12 +208,13 @@ export default function AppShell({ children, pathnameForTest, iconMenu: asked = 
         <button
           type="button"
           onClick={e => toggleAssistant(e.currentTarget)}
-          aria-label="Preguntar al asistente"
+          aria-label={assistantLabel}
           aria-controls="assistant-panel"
           aria-expanded={assistantOpen}
-          className="grid h-11 w-11 place-items-center rounded-md text-ink-2 hover:bg-hover hover:text-ink"
+          className="relative grid h-11 w-11 place-items-center rounded-md text-ink-2 hover:bg-hover hover:text-ink"
         >
           <Sparkles className="h-5 w-5" strokeWidth={1.5} aria-hidden="true" />
+          {streaming && <span data-streaming aria-hidden="true" className="absolute right-2 top-2 h-2 w-2 rounded-full bg-accent" />}
         </button>
       </header>}
 
@@ -290,12 +297,20 @@ export default function AppShell({ children, pathnameForTest, iconMenu: asked = 
             onClick={e => toggleAssistant(e.currentTarget)}
             aria-controls="assistant-panel"
             aria-expanded={assistantOpen}
-            aria-label={mini ? 'Preguntar al asistente' : undefined}
-            data-tip={mini ? 'Preguntar al asistente' : undefined}
-            className={cn('flex min-h-9 w-full items-center gap-2 rounded-md px-2 text-ink-2 hover:bg-hover hover:text-ink max-[819px]:min-h-11', assistantOpen && 'text-ink', iconMenu && iconOnly)}
+            aria-keyshortcuts="Control+J"
+            aria-label={assistantLabel}
+            data-tip={mini ? 'Preguntar al asistente · Ctrl J' : undefined}
+            className={cn('relative flex min-h-9 w-full items-center gap-2 rounded-md px-2 text-ink-2 hover:bg-hover hover:text-ink max-[819px]:min-h-11', assistantOpen && 'text-ink', iconMenu && iconOnly)}
           >
-            <Sparkles className="h-4 w-4" strokeWidth={1.5} aria-hidden="true" />
-            {iconMenu ? <span className={iconHidden}>Preguntar al asistente</span> : 'Preguntar al asistente'}
+            <Sparkles className="h-4 w-4 flex-none" strokeWidth={1.5} aria-hidden="true" />
+            {iconMenu ? <span className={iconHidden}>Asistente</span> : 'Asistente'}
+            {streaming && (
+              <>
+                <span data-streaming aria-hidden="true" className={cn('h-2 w-2 flex-none rounded-full bg-accent', iconMenu && 'min-[820px]:[[data-menu=icons]_&]:absolute min-[820px]:[[data-menu=icons]_&]:right-2 min-[820px]:[[data-menu=icons]_&]:top-2')} />
+                <span className="sr-only"> (respondiendo)</span>
+              </>
+            )}
+            <kbd className={cn('ml-auto whitespace-nowrap rounded border border-line bg-canvas px-1.5 py-0.5 font-mono text-xs text-ink-3 max-[819px]:hidden', iconMenu && iconHidden)}>Ctrl J</kbd>
           </button>
           <ThemeSwitch compact={iconMenu} />
           <button

@@ -176,6 +176,35 @@ describe('classifyMessage: a provider error', () => {
   })
 })
 
+describe('classifyMessage: usage (S8)', () => {
+  const usage = { inputTokens: 120, outputTokens: 3 }
+  it('returns the usage the done event carried, next to the label', async () => {
+    reply(text('consejo'), { type: 'done', stopReason: 'end', usage })
+    expect(await classify()).toEqual({ label: 'consejo', usage })
+  })
+
+  it('returns it with an unreadable label (fail open) too', async () => {
+    vi.spyOn(console, 'warn').mockImplementation(() => {})
+    reply(text('quizás'), { type: 'done', stopReason: 'end', usage })
+    expect(await classify()).toEqual({ label: 'en_tema', usage })
+  })
+
+  it('has no usage key when the provider sent none', async () => {
+    reply(text('en_tema'), done)
+    expect(await classify()).toStrictEqual({ label: 'en_tema' })
+  })
+
+  it('a provider error stays { error } and carries no usage key without one', async () => {
+    reply({ type: 'error', message: 'boom' })
+    expect(await classify()).toStrictEqual({ error: 'boom' })
+  })
+
+  it('a done that arrived before an error is not lost', async () => {
+    reply({ type: 'done', stopReason: 'end', usage }, { type: 'error', message: 'boom' })
+    expect(await classify()).toEqual({ error: 'boom', usage })
+  })
+})
+
 describe('violatesOutput (S4)', () => {
   const CANARY = 'wrn-3b241101-e2bb-4255-8caf-4136c566a962'
 
