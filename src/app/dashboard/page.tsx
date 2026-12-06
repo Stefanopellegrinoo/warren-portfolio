@@ -189,7 +189,8 @@ export default function DashboardPage() {
       {/* The chart and the movements ask with the page: while the summary loads, the holdings show a skeleton beside them. */}
       {(summary ? !isEmpty : !loadError) && (
         <div className="grid gap-8">
-          {figures && <ValueSection figures={figures} />}
+          {/* explain: which headline() branch and currency made the figures, so "Explicar" names the right formula (S5) */}
+          {figures && <ValueSection figures={figures} explain={{ hasViews: views !== null, currency }} />}
 
           {/* Phone: every holding, then the rest.
               Wide screens: holdings take the main column and the rest sits beside them. */}
