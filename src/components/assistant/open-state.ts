@@ -47,3 +47,28 @@ function subscribeBusy(onChange: () => void) {
 export function useAssistantBusy(): boolean {
   return useSyncExternalStore(subscribeBusy, isAssistantBusy, () => false)
 }
+
+// The question waiting to be sent (odd/tasks/ai-experience.md T6): a figure's "Explicar" or an asset's "Preguntar a Warren".
+// One at a time: a second ask replaces the first. The panel takes it when it is ready, in a new chat.
+let pending: string | null = null
+const ASK_EVENT = 'warren-assistant-ask'
+export const pendingAssistantQuestion = () => pending
+export function clearAssistantQuestion() {
+  if (pending === null) return
+  pending = null
+  window.dispatchEvent(new Event(ASK_EVENT))
+}
+/** Opens the panel with `text` ready to send. `from`: the control that asked, so the focus returns to it when the panel closes. */
+export function askAssistant(text: string, from?: HTMLElement | null) {
+  if (from && !read()) assistantOpener.current = from
+  pending = text
+  write(true)
+  window.dispatchEvent(new Event(ASK_EVENT))
+}
+function subscribeAsk(onChange: () => void) {
+  window.addEventListener(ASK_EVENT, onChange)
+  return () => window.removeEventListener(ASK_EVENT, onChange)
+}
+export function useAssistantQuestion(): string | null {
+  return useSyncExternalStore(subscribeAsk, pendingAssistantQuestion, () => null)
+}

@@ -1,6 +1,8 @@
 "use client";
 
 import { Menu, Star } from "lucide-react";
+import AskAssistantButton from "@/components/assistant/AskAssistantButton";
+import { howIsTicker } from "@/components/assistant/suggestions";
 import { SymbolSelector } from "@/components/trading/chart/SymbolSelector";
 import { TimeframeSelector } from "@/components/trading/chart/TimeframeSelector";
 import { IndicatorMenu } from "@/components/trading/chart/IndicatorMenu";
@@ -56,6 +58,13 @@ export function Header({ view, onViewChange, quote }: HeaderProps) {
       <div className="max-[1099px]:order-2">
         <WatchStar symbol={symbol} />
       </div>
+
+      {/* The phone asks from the bottom bar. Mi cartera is not a ticker to ask about. */}
+      {symbol !== PORTFOLIO_SYMBOL && (
+        <div className="max-[1099px]:order-2 max-[819px]:hidden">
+          <AskAssistantButton question={howIsTicker(symbol)} />
+        </div>
+      )}
 
       {/* Below 1100 px: symbol, star and indicators on one line; timeframe and view switch on the next. */}
       <div aria-hidden="true" className="h-0 basis-full max-[1099px]:order-4 max-[819px]:hidden min-[1100px]:hidden" />
