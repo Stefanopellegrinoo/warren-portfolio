@@ -16,12 +16,15 @@ begin;
 create table if not exists public.ai_asset_analyses (
   id uuid primary key default gen_random_uuid(),
   user_id uuid not null references auth.users(id) on delete cascade,
-  ticker text not null,
+  ticker text not null constraint ai_asset_analyses_ticker_length_check
+    check (char_length(ticker) between 1 and 40),
   as_of date not null,
   text text not null constraint ai_asset_analyses_text_length_check
     check (char_length(text) between 1 and 4000),
-  provider text not null,
-  model text not null,
+  provider text not null constraint ai_asset_analyses_provider_length_check
+    check (char_length(provider) between 1 and 100),
+  model text not null constraint ai_asset_analyses_model_length_check
+    check (char_length(model) between 1 and 100),
   created_at timestamptz not null default now(),
   unique (user_id, ticker, as_of)
 );
