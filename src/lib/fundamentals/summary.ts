@@ -128,8 +128,12 @@ export function priceAnswer(page: AssetPage): Answer {
  * below 1; net debt / EBITDA ok up to 2, bad above 4. Between, "ojo" (warn). Free cash flow is ok above 0.
  */
 const HEALTH = { debt: { ok: 1, bad: 2 }, current: { ok: 1.5, bad: 1 }, netDebt: { ok: 2, bad: 4 } }
-/** Yahoo's sector of banks and insurers: debt and liquidity mean nothing in their balance. */
+/** Banks and insurers by Yahoo industry ("Banks—Regional", "Insurance—Life"…, not "Insurance Brokers"); with no industry,
+ *  Yahoo's sector decides. Their debt, liquidity and cash flow do not read like a company's: the card points to ROE. */
+const BANK_OR_INSURER = /^(banks|insurance(?!\s*brokers))/i
 const FINANCIAL = 'Financial Services'
+const isBankOrInsurer = (p: AssetPage['profile']) =>
+  p?.industry ? BANK_OR_INSURER.test(p.industry) : p?.sector === FINANCIAL
 
 type Level = Exclude<Tone, 'neutral'>
 const SEVERITY: Record<Level, number> = { ok: 0, warn: 1, bad: 2 }
@@ -148,7 +152,7 @@ const grade = (x: number, { ok, bad }: { ok: number; bad: number }, higher = fal
 export function healthAnswer(page: AssetPage): Answer {
   const m = page.metrics
   if (!m) return NO_BOOKS
-  const financial = page.profile?.sector === FINANCIAL
+  const financial = isBankOrInsurer(page.profile)
   const found: Indicator[] = []
   const de = m.debtToEquity.today
   const cr = m.currentRatio.today
@@ -164,7 +168,7 @@ export function healthAnswer(page: AssetPage): Answer {
     const level = grade(cr, HEALTH.current, true)
     found.push({ level, label: { ok: 'Liquidez holgada', warn: 'Liquidez justa', bad: 'Liquidez corta' }[level], phrase: `cubre ${level === 'bad' ? 'apenas ' : ''}${n(cr)} veces lo que debe a corto plazo`, fact: 'currentRatio' })
   }
-  if (fcf !== null) {
+  if (!financial && fcf !== null) {
     const level: Level = fcf > 0 ? 'ok' : 'bad'
     found.push({ level, label: fcf > 0 ? 'Genera caja' : 'No genera caja', phrase: `${fcf > 0 ? '' : 'no '}genera caja libre`, fact: 'fcfPerShare' })
   }
@@ -175,7 +179,7 @@ export function healthAnswer(page: AssetPage): Answer {
   }
 
   const roe = m.roe.today
-  const note = `La deuda y la liquidez no aplican a bancos y aseguradoras: mirá su ROE${roe === null ? '' : ` (${n(roe)} %)`}.`
+  const note = `La deuda, la liquidez y el flujo de caja no se leen igual en bancos y aseguradoras: mirá su ROE${roe === null ? '' : ` (${n(roe)} %)`}.`
   const facts = [...found.flatMap((i) => (i.fact ? [i.fact] : [])), ...(financial && roe !== null ? ['roe' as const] : [])]
   if (found.length === 0) return { tone: null, label: null, text: financial ? note : 'Sin datos suficientes.', facts }
 
