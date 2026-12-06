@@ -289,12 +289,14 @@ async function getOnDetails({ supabase }: ToolContext, id: string) {
   const found = analyses.find(a => a.row.isin === id || [a.row.tickerO, a.row.tickerD].includes(id))
   if (!found) return ON_NOT_FOUND
   const { row, detail } = found
-  // The schedule from the next payment on: flows already paid are not "next".
-  const from = detail.schedule.findIndex(s => s.payDate === row.nextPayDate)
+  // The schedule from the first payment on or after the data's date: flows already paid are not "next". Not an exact
+  // match on nextPayDate, which is null without a price and may be formatted apart from the schedule.
+  const exact = detail.schedule.findIndex(s => s.payDate === row.nextPayDate)
+  const from = exact >= 0 ? exact : detail.schedule.findIndex(s => s.payDate >= detail.asOf)
   return {
     isin: row.isin,
     ticker: row.tickerO,
-    issuer: row.issuer,
+    issuer: row.issuer === null ? null : clip(row.issuer, MAX_TEXT), // catalog free text, clipped like get_fundamentals'
     currency: row.currencyLabel,
     maturity_date: row.maturityDate,
     status: row.status,

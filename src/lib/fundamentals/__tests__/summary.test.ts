@@ -186,6 +186,8 @@ describe('healthAnswer: ¿Está sana?', () => {
       .toEqual(['ok', 'ok', 'warn', 'warn', 'bad', 'ok'])
     expect(answer(healthAnswer(sick(nd(5.5, 1, 1)))).text).toBe('No: su deuda neta equivale a 4,5 veces su EBITDA.')
     expect(answer(healthAnswer(sick(nd(1, 4, 1)))).text).toBe('Sí: tiene más caja que deuda.')
+    // debt equals cash: neither more cash nor net debt (review-eab02c2a96eb3c7b R3-003)
+    expect(answer(healthAnswer(sick(nd(2, 2, 1)))).text).toBe('Sí: tiene tanta caja como deuda.')
   })
 
   it('leaves net debt / EBITDA out when debt, cash or a positive EBITDA is missing', () => {
