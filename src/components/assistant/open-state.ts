@@ -48,7 +48,7 @@ export function useAssistantBusy(): boolean {
   return useSyncExternalStore(subscribeBusy, isAssistantBusy, () => false)
 }
 
-// The question waiting to be sent (odd/tasks/ai-experience.md T6): a figure's "Explicar" or an asset's "Preguntar a Warren".
+// The question waiting to be sent (odd/tasks/ai-experience.md T6): an asset's "Preguntar a Warren" or the daily summary's "Preguntar más".
 // One at a time: a second ask replaces the first. The panel takes it when it is ready, in a new chat.
 let pending: string | null = null
 const ASK_EVENT = 'warren-assistant-ask'

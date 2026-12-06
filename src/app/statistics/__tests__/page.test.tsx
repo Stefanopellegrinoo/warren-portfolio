@@ -6,8 +6,6 @@ import { forgetCached } from '@/lib/client-cache'
 import { argentinaDate, formatDate } from '@/lib/utils'
 import type { StatData } from '../DetailedStats'
 import StatisticsPage from '../page'
-import { clearAssistantQuestion, pendingAssistantQuestion } from '@/components/assistant/open-state'
-import { classResultDefinition, headlineDefinition } from '@/lib/ai/explain'
 
 // The evolution chart measures itself; this stand-in prints the days it was given and offers one period.
 vi.mock('@/components/charts/PortfolioChart', () => ({
@@ -422,43 +420,6 @@ describe('StatisticsPage — a benchmark pick is not asked again per tab switch 
       '/api/statistics?universe=total&benchmark=SPY',
       '/api/statistics?universe=stocks&benchmark=SPY',
     ])
-    unmount()
-  })
-})
-
-// odd/tasks/ai-experience.md T6 (S5): "Explicar" on the headline KPIs, in the dashboard's currency.
-describe('StatisticsPage — Explicar', () => {
-  afterEach(() => clearAssistantQuestion())
-  const choose = (currency: string) => vi.stubGlobal('localStorage', { getItem: (k: string) => (k === 'resumen:currency' ? currency : null), setItem() {} })
-  const ask = (el: HTMLElement, label: string) => {
-    act(() => el.querySelector<HTMLButtonElement>(`button[aria-label="Explicar ${label}"]`)!.click())
-    return pendingAssistantQuestion()
-  }
-  const question = (label: string, shown: string, definition: string) =>
-    `Explicame ${label}: ${shown}. En Warren se calcula así: ${definition.replace(/\.$/, '')}. ¿De dónde sale en mi cartera?`
-
-  it('the three headline figures ask with the value shown, its currency and their definition (Dólar MEP by default)', async () => {
-    stubFetch()
-    const { el, unmount } = await render()
-    expect(ask(el, 'Valor total de la cartera')).toBe(question('Valor total de la cartera', 'US$ 2.000,00', headlineDefinition('total', true, 'MEP')))
-    expect(ask(el, 'Resultado de acciones')).toBe(question('Resultado de acciones', 'US$ +150,00', classResultDefinition('stocks', 'MEP')))
-    expect(ask(el, 'Resultado de ONs')).toBe(question('Resultado de ONs', 'US$ +15,00', classResultDefinition('ons', 'MEP')))
-    unmount()
-  })
-
-  it('follows the currency chosen on the dashboard', async () => {
-    choose('ARS')
-    stubFetch()
-    const { el, unmount } = await render()
-    expect(ask(el, 'Valor total de la cartera')).toBe(question('Valor total de la cartera', '$ 3.000.000,00', headlineDefinition('total', true, 'ARS')))
-    expect(ask(el, 'Resultado de ONs')).toBe(question('Resultado de ONs', '$ +22.500,00', classResultDefinition('ons', 'ARS')))
-    unmount()
-  })
-
-  it('a summary without per-class results asks about the dash, with no currency in front of it', async () => {
-    stubFetch({ [POSITIONS_URL]: ok(portfolioWith(undefined)) })
-    const { el, unmount } = await render()
-    expect(ask(el, 'Resultado de acciones')).toBe(question('Resultado de acciones', '—', classResultDefinition('stocks', 'MEP')))
     unmount()
   })
 })

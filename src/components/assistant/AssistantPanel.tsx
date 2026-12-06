@@ -286,7 +286,7 @@ export default function AssistantPanel({ open, onClose, pathname }: { open: bool
     }
   }
 
-  // A question from "Preguntar a Warren" or "Explicar" (open-state.ts): sent in a new chat once the panel is ready. While it
+  // A question from "Preguntar a Warren" or "Preguntar más" (open-state.ts): sent in a new chat once the panel is ready. While it
   // loads it waits; while an answer streams it waits too and never aborts it; without a working assistant it is dropped.
   const asked = useAssistantQuestion()
   useEffect(() => {
