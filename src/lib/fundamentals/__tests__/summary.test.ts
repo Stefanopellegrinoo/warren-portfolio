@@ -1,8 +1,8 @@
 import { describe, it, expect } from 'vitest'
-import { businessAnswer, priceAnswer, sectorName, countryName, type Answer } from '../summary'
+import { businessAnswer, healthAnswer, priceAnswer, sectorName, countryName, type Answer } from '../summary'
 import { METRICS, type MetricId } from '../catalog'
 import type { Metrics } from '../metrics'
-import type { AssetPage, PeerToday } from '../service'
+import type { AssetPage, AssetProfile, PeerToday } from '../service'
 import type { Series } from '../types'
 
 // odd/tasks/asset-page.md T9, S11: the two first-ten-seconds answers, facts only. Every number is invented.
@@ -155,6 +155,91 @@ describe('priceAnswer: ¿Está cara?', () => {
       tone: null, label: null, facts: ['pe'], text: 'P/E 44. No tenemos con qué compararlo: ni parecidas con el dato ni 5 años de su historia.',
     })
     expect(answer(priceAnswer({ ...page({}), metrics: null }))).toMatchObject({ tone: null, text: 'Todavía no tenemos sus balances.' })
+  })
+})
+
+describe('healthAnswer: ¿Está sana?', () => {
+  /** A page whose metrics hold only these "hoy" values. */
+  function sick(today: Partial<Record<MetricId, number>>, sector?: string): AssetPage {
+    const p = page({})
+    for (const [id, v] of Object.entries(today)) p.metrics![id as MetricId].today = v
+    return { ...p, profile: sector ? ({ sector } as AssetProfile) : null }
+  }
+  const tone = (today: Partial<Record<MetricId, number>>) => answer(healthAnswer(sick(today))).tone
+  /** Net debt / EBITDA = (debt − cash) / EBITDA, all per share: the units cancel. */
+  const nd = (debt: number, cash: number, ebitda: number) => ({ debtPerShare: debt, cashPerShare: cash, ebitdaPerShare: ebitda })
+
+  it('debt / equity: ok up to 1, warn from 1 to 2, bad above 2', () => {
+    expect([0.4, 1, 1.01, 2, 2.01, 5].map((debtToEquity) => tone({ debtToEquity }))).toEqual(['ok', 'ok', 'warn', 'warn', 'bad', 'bad'])
+  })
+
+  it('current ratio: ok from 1.5, warn from 1 to 1.5, bad below 1', () => {
+    expect([2, 1.5, 1.49, 1, 0.99, 0.2].map((currentRatio) => tone({ currentRatio }))).toEqual(['ok', 'ok', 'warn', 'warn', 'bad', 'bad'])
+  })
+
+  it('free cash flow of 12 months: ok above 0, bad at 0 or below', () => {
+    expect([3, 0.01, 0, -1].map((fcfPerShare) => tone({ fcfPerShare }))).toEqual(['ok', 'ok', 'bad', 'bad'])
+  })
+
+  it('net debt / EBITDA: ok up to 2, warn from 2 to 4, bad above 4; net cash is ok', () => {
+    expect([nd(3, 1, 1), nd(2, 0, 1), nd(3.5, 1, 1), nd(5, 1, 1), nd(5.5, 1, 1), nd(1, 4, 1)].map(tone))
+      .toEqual(['ok', 'ok', 'warn', 'warn', 'bad', 'ok'])
+    expect(answer(healthAnswer(sick(nd(5.5, 1, 1)))).text).toBe('No: su deuda neta equivale a 4,5 veces su EBITDA.')
+    expect(answer(healthAnswer(sick(nd(1, 4, 1)))).text).toBe('Sí: tiene más caja que deuda.')
+  })
+
+  it('leaves net debt / EBITDA out when debt, cash or a positive EBITDA is missing', () => {
+    for (const today of [{ cashPerShare: 1, ebitdaPerShare: 1 }, { debtPerShare: 9, ebitdaPerShare: 1 }, { debtPerShare: 9, cashPerShare: 1 }, nd(9, 1, 0), nd(9, 1, -2)]) {
+      expect(answer(healthAnswer(sick(today)))).toEqual({ tone: null, label: null, text: 'Sin datos suficientes.', facts: [] })
+    }
+  })
+
+  it('the tone is the worst indicator and the sentence names the worst two', () => {
+    const a = answer(healthAnswer(sick({ debtToEquity: 2.34, currentRatio: 2, fcfPerShare: -1 })))
+    expect(a).toEqual({
+      tone: 'bad', label: 'Mucha deuda', text: 'No: debe 2,3 veces su patrimonio y no genera caja libre.',
+      facts: ['debtToEquity', 'currentRatio', 'fcfPerShare'],
+    })
+    expect(answer(healthAnswer(sick({ debtToEquity: 1.5, currentRatio: 0.8, fcfPerShare: 2 })))).toMatchObject({
+      tone: 'bad', label: 'Liquidez corta', text: 'No: cubre apenas 0,8 veces lo que debe a corto plazo y debe 1,5 veces su patrimonio.',
+    })
+  })
+
+  it('warn sits between: "Más o menos", and "pero" turns to what is fine', () => {
+    expect(answer(healthAnswer(sick({ debtToEquity: 1.5, fcfPerShare: 2 })))).toMatchObject({
+      tone: 'warn', label: 'Bastante deuda', text: 'Más o menos: debe 1,5 veces su patrimonio, pero genera caja libre.',
+    })
+  })
+
+  it('all fine says so', () => {
+    expect(answer(healthAnswer(sick({ debtToEquity: 0.4, currentRatio: 2, fcfPerShare: 3 })))).toMatchObject({
+      tone: 'ok', label: 'Poca deuda', text: 'Sí: debe 0,4 veces su patrimonio y cubre 2,0 veces lo que debe a corto plazo.',
+    })
+  })
+
+  it('leaves a missing indicator out and says so when none is left', () => {
+    expect(answer(healthAnswer(sick({ fcfPerShare: -2 })))).toEqual({
+      tone: 'bad', label: 'No genera caja', text: 'No: no genera caja libre.', facts: ['fcfPerShare'],
+    })
+    expect(answer(healthAnswer(sick({})))).toEqual({ tone: null, label: null, text: 'Sin datos suficientes.', facts: [] })
+    expect(answer(healthAnswer({ ...sick({}), metrics: null }))).toMatchObject({ tone: null, text: 'Todavía no tenemos sus balances.' })
+  })
+
+  it('banks and insurers skip debt and liquidity and point to ROE', () => {
+    const today = { debtToEquity: 9, currentRatio: 0.5, ...nd(9, 1, 1), fcfPerShare: 2, roe: 12.3 }
+    expect(answer(healthAnswer(sick(today, 'Financial Services')))).toEqual({
+      tone: 'ok', label: 'Genera caja',
+      text: 'Sí: genera caja libre. La deuda y la liquidez no aplican a bancos y aseguradoras: mirá su ROE (12 %).',
+      facts: ['fcfPerShare', 'roe'],
+    })
+    expect(answer(healthAnswer(sick({ debtToEquity: 9, roe: 9.5 }, 'Financial Services')))).toEqual({
+      tone: null, label: null, text: 'La deuda y la liquidez no aplican a bancos y aseguradoras: mirá su ROE (9,5 %).', facts: ['roe'],
+    })
+    expect(answer(healthAnswer(sick({ debtToEquity: 9 }, 'Financial Services')))).toMatchObject({
+      tone: null, text: 'La deuda y la liquidez no aplican a bancos y aseguradoras: mirá su ROE.', facts: [],
+    })
+    // Any other sector reads them.
+    expect(answer(healthAnswer(sick({ debtToEquity: 9 }, 'Technology')))).toMatchObject({ tone: 'bad' })
   })
 })
 
