@@ -68,10 +68,13 @@ export async function GET() {
     })
     if (!res.ok) {
       res.body?.cancel().catch(() => {}) // the provider's body may echo the key: never read it
+      console.warn(`[${TAG}] provider answered ${res.status}`) // the status only: a revoked key or an outage stays visible
       return failed()
     }
     const meters = parseMeters(await res.json())
-    return meters ? NextResponse.json({ provider: settings.provider, meters }) : failed()
+    if (meters) return NextResponse.json({ provider: settings.provider, meters })
+    console.warn(`[${TAG}] unexpected plan usage shape`) // fixed text: never the body
+    return failed()
   } catch {
     // not the error itself: it could echo the key
     console.error(`[${TAG}] could not read the plan usage`)

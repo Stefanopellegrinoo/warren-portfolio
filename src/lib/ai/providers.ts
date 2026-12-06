@@ -118,8 +118,9 @@ const usageOf = (input: unknown, output: unknown): TokenUsage | undefined => {
   return i === undefined && o === undefined ? undefined : { inputTokens: i ?? 0, outputTokens: o ?? 0 }
 }
 
-/** A dollar amount the provider sent: a finite number >= 0, else undefined (strings, negatives, NaN and Infinity are ignored). */
-const money = (v: unknown): number | undefined => (typeof v === 'number' && Number.isFinite(v) && v >= 0 ? v : undefined)
+/** A dollar amount the provider sent: a finite number in [0, 1e6), else undefined (strings, negatives, NaN, Infinity and
+ *  amounts ai_usage's numeric(12,6) cannot store are ignored, so a bad cost never loses the call's token row). */
+const money = (v: unknown): number | undefined => (typeof v === 'number' && Number.isFinite(v) && v >= 0 && v < 1e6 ? v : undefined)
 
 // Only the fields of the stream events the adapters read; anything else is ignored.
 interface AnthropicEvent {

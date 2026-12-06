@@ -188,6 +188,15 @@ describe('GET /api/ai/plan', () => {
     expect(await out.json()).toEqual({ provider: 'opencode-go', meters: null, error: ERROR })
     expect(res.json).not.toHaveBeenCalled()
     expect(res.text).not.toHaveBeenCalled()
+    // operators see the status (never the key or the body), so a revoked key or an outage is not silent
+    expect(logs[2].mock.calls.map((c: unknown[]) => c.join(' '))).toEqual([expect.stringMatching(new RegExp(`provider answered ${status}$`))])
+  })
+
+  it('a body with an unexpected shape is the error path and logs one fixed line', async () => {
+    fetchMock.mockImplementation(async () => new Response(JSON.stringify({ usage: { rolling: 'x' } }), { status: 200 }))
+    const res = await GET()
+    expect(await res.json()).toEqual({ provider: 'opencode-go', meters: null, error: ERROR })
+    expect(logs[2].mock.calls.map((c: unknown[]) => c.join(' '))).toEqual([expect.stringMatching(/unexpected plan usage shape$/)])
   })
 
   it.each([

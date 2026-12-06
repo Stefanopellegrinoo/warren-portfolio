@@ -375,6 +375,8 @@ describe('openai-compatible stream (opencode-go)', () => {
 
     it.each([
       ['a string', '0.5'], ['a negative number', -0.01], ['null', null], ['an object', {}], ['a boolean', true],
+      // numeric(12,6) stores < 1e6: a bigger cost would fail the whole ai_usage insert and lose the token counts too
+      ['too big for numeric(12,6)', 1e6],
     ])('a cost that is %s is ignored and its key is omitted', async (_, bad) => {
       fetchMock.mockResolvedValue(withUsage({ ...tokens, cost: bad, opencode: { list_cost: bad } }))
       expect(await doneOf()).toStrictEqual({ type: 'done', stopReason: 'end', usage: { inputTokens: 30, outputTokens: 12 } })
