@@ -21,6 +21,11 @@ Runner: vitest (`npm test`), `npm run type-check`, `npm run lint`; browser scree
   - Estadísticas shows the user's own token usage (input and output, per provider and model, per day) and request counts, including the classifier calls.
   - Usage is stored per request under RLS. Each user reads only their own.
 
+- S9 Spend in Estadísticas. L16: "esta bieb pero no dice el gasto". Answers: "Uso del plan + dólares (recomendado)" ("Tres barras con cuánto llevás usado del plan (5 horas, semana, mes) y cuándo se reinicia cada una, sacadas en vivo de OpenCode. Además, cuántos dólares de uso gastó el asistente por día y por modelo, y lo que te cobraron de verdad (normalmente USD 0 dentro del plan).") and "Estimarlo con la tabla de precios (recomendado)" ("Calculo el costo con los precios por millón de tokens que publica Anthropic para cada modelo, marcado como "estimado". Si un modelo no está en la tabla, muestra "sin precio"."). Acceptance:
+  - Estadísticas shows the dollar value of the assistant's usage and what was actually charged, in total, per day and per model.
+  - OpenCode Go amounts come from the provider. Claude amounts are estimated from Anthropic's public prices, marked "estimado". A model missing from the table shows "sin precio".
+  - For OpenCode Go, a "Tu plan" card shows the live 5-hour, weekly and monthly meters, with their reset times.
+
 Every new use keeps the guardrails (`odd/tasks/ai-guardrails.md`): user-typed text goes through the classifier, and every model answer goes through the output rail. Each phase-B use adds its cases to `npm run eval:ai`.
 
 ## Tasks
@@ -146,6 +151,60 @@ Recon (L11):
 - The note reads "Los tokens los informa tu proveedor. No mostramos costo en dinero: depende de tu plan."
 - Empty state: "Todavía no usaste el asistente." Loading uses a skeleton, and an error shows a retry.
 - Warren tokens only. Works at 390px.
+
+### S9 design (parent, binding for the writers)
+
+Research (L16):
+
+- OpenCode Go. With `stream_options.include_usage`, the final usage chunk carries:
+  - `usage.cost`: dollars charged; `0` within Go limits.
+  - `usage.opencode.list_cost`: dollars at the model's list price.
+  - `usage.opencode.allowance`: dollars counted toward the plan's limits.
+- `GET https://opencode.ai/inference/go/v1/usage` with the Go key as Bearer returns `{ usage: { rolling, weekly, monthly } }`. Each has `{ status: 'ok'|'rate-limited', percent: 0..100, resetsAt }`.
+- Anthropic does not report cost. Its public prices are at https://platform.claude.com/docs/en/about-claude/pricing (read 2026-12-06).
+
+**T5a, server** (Risk item 2: migration and RLS; the stored key is decrypted for one outbound call):
+
+- Migration 058, not applied anywhere yet, is edited in place. It adds to `ai_usage`:
+  - `cost_usd numeric(12,6)`, nullable, with check `>= 0`: what was charged.
+  - `list_cost_usd numeric(12,6)`, nullable, with check `>= 0`: the value at list price.
+  - `cost_estimated boolean not null default false`.
+  - The RLS proof gains a negative-cost check.
+- `src/lib/ai/prices.ts`: Anthropic list prices per 1M tokens, keyed by family and version.
+  - opus-5.5 4/20, opus-5 5/25, opus-4.8/4.7/4.6/4.5 5/25, opus-4.1/opus-4 15/75.
+  - sonnet-5.5 2/10, sonnet-5 2/10, sonnet-4.6/4.5/4 3/15.
+  - haiku-5.5 0.10/0.50 (0.50/2.50 when input exceeds 100,000 tokens), haiku-4.5 1/5.
+  - fable-5.2 8/40, fable-5.1 10/50, fable-5 10/50; mythos-5.2 8/40, mythos-5.1 10/50, mythos-5 10/50.
+  - `anthropicCost(model, inputTokens, outputTokens)` parses ids like `claude-sonnet-5-5`, `claude-sonnet-4-5-20250929` and `claude-opus-4`. It ignores an 8-digit date suffix, and returns `null` for an unknown model.
+  - Header comment: the source URL and the date. `ponytail: input/output only (the assistant sends no cache_control); add the cache multipliers if prompt caching is turned on`.
+- `providers.ts`: `TokenUsage` gains optional `costUsd` and `listCostUsd`, read from the OpenAI-compatible usage chunk (`usage.cost` and `usage.opencode.list_cost`) when they are finite numbers ≥ 0. Anthropic leaves them unset.
+- `recordUsage` stores `cost_usd` and `list_cost_usd` from the usage when present. Otherwise, for provider `anthropic`, both come from `anthropicCost`, with `cost_estimated` true. Otherwise both are null.
+- `GET /api/ai/usage` adds:
+  - to `totals`: `costUsd`, `listCostUsd` and `estimated` (true if any summed row was estimated);
+  - to each `byDay` entry: `listCostUsd`;
+  - to each `byModel` entry: `costUsd` and `listCostUsd`, each `null` when no row of that model had a price, plus `estimated`.
+  - Sums are rounded to 6 decimals.
+- The provider registry gains an optional `planUsageUrl`, set to `https://opencode.ai/inference/go/v1/usage` for `opencode-go` only.
+- `GET /api/ai/plan` is session-only, with 503, 401 and 500 as in the other routes. It answers 409 `Configurá tu proveedor y API key.` when there are no settings. It returns:
+  - `{ provider, meters: null }` when the provider has no `planUsageUrl`;
+  - otherwise it fetches that URL with the decrypted key as Bearer (10-second timeout, `user-agent: warren/1.0`) and returns `{ provider, meters: [{ window: 'rolling'|'weekly'|'monthly', percent, status, resetsAt }] }`, validated (percent clamped to 0..100);
+  - on a provider error or an invalid body, 200 `{ provider, meters: null, error: 'No pudimos leer el uso de tu plan.' }`.
+  - The key and the provider's body are never logged or returned.
+  - Rate limit: `rl:ai-plan:${id}`, 30 per 60 seconds.
+  - The route joins `src/app/api/ai/__tests__/not-configured.test.ts`.
+
+**T5b, UI** (`src/app/asistente/UsageStats.tsx` and its new parts):
+
+- "Tu plan" card at the top, from `GET /api/ai/plan`, loaded with the tab. It shows only when `meters` is not null.
+  - Three meters: "Últimas 5 horas", "Esta semana", "Este mes". Each has a progress bar (`role=progressbar` with its aria values), the percent, and "Se reinicia <día y hora de Argentina>".
+  - `rate-limited`: the bar and text use the danger color, with "Llegaste al límite".
+  - With `error`, a quiet one-line notice.
+- KPI tiles add "Gasto" (`totals.listCostUsd`), with the hint "Cobrado: USD x" from `totals.costUsd`.
+  - Formatting: amounts under 0.01 show as "< USD 0,01"; otherwise es-AR with 2 decimals.
+  - When `estimated`, an "estimado" badge.
+- The daily chart gets a "Tokens | Gasto" toggle. Gasto draws `listCostUsd` per day.
+- The by-model table adds a "Gasto" column: the amount, "estimado" when it applies, or "sin precio" when null.
+- The note becomes: "El gasto de OpenCode Go lo informa OpenCode; dentro del plan te cobran USD 0. El de Claude es un estimado con los precios públicos de Anthropic."
 
 ## Log
 
@@ -281,3 +340,5 @@ Recon (L11):
 - L15 (2026-12-05) The stop hook asked for the selectorless STATUS. It returned START for the whole range `1ab23fa..a49895e` (lineage `review-ee65de4b88ba525e`), which the parent ran unchanged. It stopped at preflight with `lens_context_budget_exceeded`, `next_action: stop`, no authority created and no consent prompt.
   - The range is covered by the slices in L13.
   - The only part not yet reviewed, `0dfa225..HEAD` (the `id` tie-break, the 390px CSS fix and docs; 50 lines), assessed medium and not due (`under_budget`).
+  - A second whole-range START (`review-f0a0d8e3451bb2f3`, after a docs commit) stopped the same way. It was not retried.
+- L16 (2026-12-06, user) The owner reviewed the preview: "esta bieb pero no dice el gasto". Their answers: "Uso del plan + dólares (recomendado)" and "Estimarlo con la tabla de precios (recomendado)". The research is in the S9 design. Migration 058 is still unapplied, so it can be edited in place. T5a and T5b have disjoint surfaces and run as parallel writers.
