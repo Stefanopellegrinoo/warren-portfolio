@@ -2,7 +2,7 @@
 // Units: the filter's ratios are fractions (0.1 = 10 %); HoldingRow.dayChangePct / pnlPct are fractions too,
 // but HoldingRow.weightPct is already a percentage (12.08 = 12,08 %).
 import { describe, it, expect } from 'vitest'
-import { applyHoldingsFilter, describeFilter, periodChange, PERIOD_LABEL } from '../holdings-filter'
+import { applyHoldingsFilter, describeFilter, needsInsights, periodChange, PERIOD_LABEL } from '../holdings-filter'
 import type { HoldingRow } from '../holdings'
 import type { PositionInsight } from '@/lib/ai/holdings-filter'
 import { row } from '@/components/resumen/__tests__/fixtures'
@@ -136,5 +136,23 @@ describe('describeFilter', () => {
     expect(kinds.remove(f)).toEqual({ period: '1m', minChangePct: 0.1, maxChangePct: 0.3, minPnlPct: 0.2, label: 'X' })
     expect(change.remove(f)).toEqual({ kinds: ['stock'], minPnlPct: 0.2, label: 'X' })
     expect(pnl.remove(f)).toEqual({ kinds: ['stock'], period: '1m', minChangePct: 0.1, maxChangePct: 0.3, label: 'X' })
+  })
+})
+
+describe('needsInsights', () => {
+  it('is true for sectors, and for a non-day period used by a change bound or a change sort', () => {
+    expect(needsInsights({ sectors: ['Tecnología'] })).toBe(true)
+    expect(needsInsights({ period: '1m', maxChangePct: -0.1 })).toBe(true)
+    expect(needsInsights({ period: 'ytd', minChangePct: 0 })).toBe(true)
+    expect(needsInsights({ period: '1w', sort: { key: 'change', dir: 'asc' } })).toBe(true)
+  })
+
+  it('is false when the filter reads only the rows', () => {
+    expect(needsInsights({})).toBe(false)
+    expect(needsInsights({ kinds: ['cedear'], markets: ['US'], minPnlPct: 0.1, minWeightPct: 0.05, label: 'x' })).toBe(false)
+    expect(needsInsights({ period: 'day', maxChangePct: -0.1, sort: { key: 'change', dir: 'asc' } })).toBe(false)
+    expect(needsInsights({ maxChangePct: -0.1 })).toBe(false)
+    expect(needsInsights({ period: '1m', sort: { key: 'value', dir: 'desc' } })).toBe(false)
+    expect(needsInsights({ period: '1m' })).toBe(false)
   })
 })

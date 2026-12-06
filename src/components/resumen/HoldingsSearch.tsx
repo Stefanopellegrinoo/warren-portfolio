@@ -4,7 +4,7 @@ import { useId, useRef, useState } from 'react'
 import Link from 'next/link'
 import { Loader2, Search, Sparkles, X } from 'lucide-react'
 import type { HoldingsFilter, PositionInsight } from '@/lib/ai/holdings-filter'
-import { describeFilter } from '@/lib/resumen/holdings-filter'
+import { describeFilter, needsInsights } from '@/lib/resumen/holdings-filter'
 
 // odd/tasks/ai-experience.md S6, T8c: "buscar en lenguaje natural" above Tenencias. The model only writes a filter
 // (POST /api/ai/filter); the dashboard applies it to the rows, so every number shown is still Warren's.
@@ -12,6 +12,7 @@ import { describeFilter } from '@/lib/resumen/holdings-filter'
 
 const PLACEHOLDER = 'Buscá en tus posiciones: «CEDEARs tecnológicos», «lo que cayó más de 10% este mes»'
 const FAILED = 'No pude armar ese filtro. Probá de otra forma.'
+const NO_INSIGHTS = 'No pude leer el sector o la variación de tus posiciones. Probá de nuevo.'
 
 export interface AppliedFilter { filter: HoldingsFilter; insights: PositionInsight[] }
 type Status =
@@ -72,8 +73,15 @@ export default function HoldingsSearch({ onChange, matchCount }: {
         apply(null)
         setStatus({ kind: 'quiet', message: typeof body?.error === 'string' ? body.error : FAILED, setup: res.status === 409 })
       } else if (body?.status === 'ok' && body.filter && typeof body.filter === 'object') {
-        apply(body.filter as HoldingsFilter)
-        setStatus({ kind: 'ok' })
+        const f = body.filter as HoldingsFilter
+        // Without the insights, a filter on sector or on another period's change would match nothing: do not apply it.
+        if (!found && needsInsights(f)) {
+          apply(null)
+          setStatus({ kind: 'quiet', message: NO_INSIGHTS })
+        } else {
+          apply(f)
+          setStatus({ kind: 'ok' })
+        }
       } else {
         apply(null)
         setStatus({ kind: 'quiet', message: (body?.status === 'refused' || body?.status === 'error') && typeof body.message === 'string' ? body.message : FAILED })
