@@ -329,3 +329,46 @@ describe('OnDetail: what comes first (S3)', () => {
     expect(html).not.toMatch(/<dt[^>]*>YTW<\/dt>/) // no callable terms, no YTW entry
   })
 })
+
+// odd/tasks/ai-experience.md S13, T9d: the issuer and AI cards sit right after "Lo principal". Static markup is the first render:
+// an unmapped issuer is final, a mapped one is still loading its company, the AI card is still reading its stored analysis.
+describe('OnDetail: issuer and AI analysis', () => {
+  const html = (issuer: string | null) => render(build({ terms: terms({ issuer }) }))
+  const index = (s: string, part: string) => s.indexOf(part)
+
+  it('an unmapped issuer: the "Emisor" card says there are no balances, and "Análisis con IA" is there', () => {
+    const out = html('Emisor de Prueba S.A.')
+    expect(out).toContain('>Emisor</h3>')
+    expect(out).toContain('No tenemos los balances de este emisor.')
+    expect(out).toContain('>Análisis con IA</h3>')
+  })
+
+  it('a mapped issuer does not say it has no balances: its company is loading', () => {
+    const out = html('YPF S.A.')
+    expect(out).toContain('>Emisor</h3>')
+    expect(out).not.toContain('No tenemos los balances de este emisor.')
+    expect(out).toContain('aria-busy="true"')
+  })
+
+  it('both cards come after the facts and the simulator (S3 keeps the simulator right after the facts) and before the chart; one column under 820 px, two above', () => {
+    const out = html('YPF S.A.')
+    const facts = index(out, 'aria-label="Lo principal"')
+    const simulator = index(out, 'aria-labelledby="sim-title"')
+    const issuer = index(out, '>Emisor</h3>')
+    const ai = index(out, '>Análisis con IA</h3>')
+    const history = index(out, 'Historial de precio')
+    expect(facts).toBeGreaterThan(-1)
+    expect(simulator).toBeGreaterThan(facts)
+    expect(issuer).toBeGreaterThan(simulator)
+    expect(ai).toBeGreaterThan(issuer)
+    expect(history).toBeGreaterThan(ai)
+    expect(out).toMatch(/grid-cols-\[minmax\(0,1fr\)\][^"]*min-\[820px\]:grid-cols-2/)
+  })
+
+  it('the page keeps what it had: the facts, the schedule and the terms', () => {
+    const out = html(null)
+    expect(out).toContain('Cronograma de pagos')
+    expect(out).toContain('Condiciones de emisión')
+    expect(out).toContain('No tenemos los balances de este emisor.')
+  })
+})

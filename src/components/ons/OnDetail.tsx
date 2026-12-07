@@ -1,4 +1,6 @@
 import type { ReactNode } from 'react'
+import OnAnalysisCard from './OnAnalysisCard'
+import OnIssuerCard from './OnIssuerCard'
 import OnPriceChart from './OnPriceChart'
 import OnSchedule from './OnSchedule'
 import OnSimulator from './OnSimulator'
@@ -301,6 +303,12 @@ export default function OnDetail({ analysis, history, asOf, stale, prices, today
       <Facts analysis={analysis} today={today ?? argentinaDate()} fetchedAt={prices.fetchedAt} />
 
       <OnSimulator analysis={analysis} today={today} />
+
+      {/* The issuer's health (no AI) and the analysis on request. Keyed by ISIN: another ON never shows this one's text. */}
+      <div className="grid grid-cols-[minmax(0,1fr)] items-start gap-4 min-[820px]:grid-cols-2">
+        <OnIssuerCard issuer={row.issuer} />
+        <OnAnalysisCard key={row.isin} isin={row.isin} ticker={row.tickerO} />
+      </div>
 
       <section aria-labelledby="on-history" className="min-w-0">
         <SectionHead id="on-history" title="Historial de precio" />
