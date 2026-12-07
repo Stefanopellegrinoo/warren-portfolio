@@ -70,7 +70,7 @@ interface Subject {
 
 async function loadOn(supabase: Session, isin: string): Promise<{ subject: Subject } | { error: NextResponse }> {
   try {
-    const analysis = (await loadOnAnalyses(supabase, { isin })).analyses[0]
+    const analysis = (await loadOnAnalyses(supabase, { isin })).analyses.find(a => a.row.isin.toUpperCase() === isin)
     if (!analysis) return { error: jsonError(marketDataMessage('NOT_FOUND'), 404) }
     return { subject: { key: isin, asOf: analysis.detail.asOf, generate: o => generateOnAnalysis({ ...o, analysis }) } }
   } catch (err) {

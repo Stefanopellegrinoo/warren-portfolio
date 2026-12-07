@@ -475,6 +475,21 @@ describe('with an ISIN as the ticker (the ON page)', () => {
     expect(mockStreamChat).not.toHaveBeenCalled()
   })
 
+  // R3-002 (review-490a46f863532fc6): the analysis is the one whose ISIN was asked, not whichever the catalog lists first.
+  it('uses the analysis whose ISIN was asked even when the catalog lists another ON first; none of that ISIN is a 404 with no model call', async () => {
+    const other = { ...onAnalysis(), row: { ...onAnalysis().row, isin: 'ARBYMA000019', tickerO: 'OTROO' }, detail: { ...onAnalysis().detail, asOf: '2026-12-01' } }
+    mockCatalog.mockResolvedValue({ analyses: [other, onAnalysis()], asOf: ON_AS_OF, stale: false, prices: { ok: true, quiet: false, fetchedAt: null } })
+    reply(text('- uno'), done)
+    expect((await post({ ticker: ISIN.toLowerCase() })).status).toBe(200)
+    expect(sentData()).toContain(`"isin":"${ISIN}"`)
+    expect(sentData()).not.toContain('OTROO')
+    expect(generations()[0].payload).toMatchObject({ ticker: ISIN, as_of: ON_AS_OF })
+    mockStreamChat.mockClear()
+    mockCatalog.mockResolvedValue({ analyses: [other], asOf: null, stale: false, prices: { ok: true, quiet: false, fetchedAt: null } })
+    expect((await post({ ticker: ISIN })).status).toBe(404)
+    expect(mockStreamChat).not.toHaveBeenCalled()
+  })
+
   it('without settings GET is not_set_up and POST a 409, before the catalog is read', async () => {
     stored = null
     expect(await (await get(`?ticker=${ISIN}`)).json()).toEqual({ status: 'not_set_up' })

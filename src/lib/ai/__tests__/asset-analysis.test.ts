@@ -186,17 +186,27 @@ describe('generateAssetAnalysis', () => {
     for (const leak of ['row-id', 'user_id', 'first_bought', 'NOTA-SECRETA', 'AAPL']) expect(sent).not.toContain(leak)
   })
 
-  // R3-002: the page names an Argentine share BCBA:GGAL, a portfolio may hold it as GGAL, and the other way round.
+  // R3-001 (review-490a46f863532fc6): BCBA:GGAL is the BYMA local share and a bare GGAL the US listing (the ADR): different
+  // instruments with different ratios, so only the same ticker (case-insensitive) is the page's position.
   it.each([
-    ['a bare portfolio ticker for a prefixed page', 'BCBA:GGAL', 'GGAL'],
-    ['a prefixed portfolio ticker for a bare page', 'GGAL', 'BCBA:GGAL'],
     ['the same prefixed ticker', 'BCBA:GGAL', 'BCBA:GGAL'],
-    ['a lower case ticker', 'bcba:ggal', 'GGAL'],
+    ['a lower case page ticker', 'bcba:ggal', 'BCBA:GGAL'],
+    ['the same bare ticker', 'GGAL', 'GGAL'],
   ])('finds the position: %s', async (_name, pageTicker, held) => {
     mockPayload.mockResolvedValue(positionsPayload([{ ...HELD, ticker: held }]))
     reply(text('- uno'), done())
     await run({ page: page({ ticker: pageTicker }) })
     expect(dataOf().position).toMatchObject({ quantity: 3, value: 600 })
+  })
+
+  it.each([
+    ['a bare portfolio ticker for a prefixed page', 'BCBA:GGAL', 'GGAL'],
+    ['a prefixed portfolio ticker for a bare page', 'GGAL', 'BCBA:GGAL'],
+  ])('does not cross the BYMA share and the US listing: %s has no position', async (_name, pageTicker, held) => {
+    mockPayload.mockResolvedValue(positionsPayload([{ ...HELD, ticker: held }]))
+    reply(text('- uno'), done())
+    await run({ page: page({ ticker: pageTicker }) })
+    expect(dataOf().position).toBeNull()
   })
 
   // review-cece03efb85b1313 R3-001: with both forms held, the exact ticker wins over the bare one listed first.
@@ -361,7 +371,9 @@ describe('generateOnAnalysis', () => {
     for (const s of ['TIR', 'duración', 'spread', 'capacidad de pago', 'riesgos', 'qué mirar', '4 a 6 viñetas', '**Rendimiento:**', '**Emisor:**', '**Riesgo:**', '**Qué mirar:**', 'moneda', 'compra ni de venta', '"issuer_company"', '"as_of"']) {
       expect(ON_ANALYSIS_INSTRUCTION).toContain(s)
     }
-    expect(ON_ANALYSIS_INSTRUCTION).toMatch(/precio[\s\S]*USD por cada 100/)
+    // R3-003: the price is in the ON's own "currency" (USD MEP, USD cable, ARS...), not always USD
+    expect(ON_ANALYSIS_INSTRUCTION).toMatch(/"price" es el precio de mercado en la moneda de "currency"[^;]*por cada 100 de valor nominal/)
+    expect(ON_ANALYSIS_INSTRUCTION).not.toMatch(/en USD por cada 100/)
     expect(ON_ANALYSIS_INSTRUCTION).toMatch(/Si no hay "issuer_company"/)
   })
 
@@ -371,6 +383,7 @@ describe('generateOnAnalysis', () => {
     const d = dataOf()
     expect(Object.keys(d).sort()).toEqual(['as_of', 'issuer_company', 'on'])
     expect(d.as_of).toBe('2026-12-05')
+    expect(d.on.currency).toBe('USD MEP') // the unit of "price"
     expect(d.on).toMatchObject({
       isin: ON_ISIN, ticker: 'YMCJO', issuer: 'YPF S.A.', currency: 'USD MEP', maturity_date: '2027-09-01', status: 'ok', price: 101.5,
       tir_pct: 8.12, modified_duration_years: 3.46, parity_pct: 99.87, current_yield_pct: 8.9, spread_bp: 313, next_payment: { date: '2027-02-03', amount_pct: 4.5 }, as_of: '2026-12-05',
