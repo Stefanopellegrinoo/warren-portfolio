@@ -55,10 +55,10 @@ Every new use keeps the guardrails (`odd/tasks/ai-guardrails.md`): user-typed te
 | T6 | S3, S5 | writer (branch `feat/ai-uses`, stacked on PR #76) | done (L19) | commits 7212c6d, 9a81478, 9aff3d4, 59eddde |
 | T7 | S4 | daily summary: design (above), then writer | done (L20) | commits 0e0bb24..2bc61c3, 0166aac, 45ffacf; review `review-342d9f455656a9de` |
 | T8 | S6 | search: sector and period data, then the filter | done (L21) | commits 7415a13, 7a04355, 257684c, 125a0ea, 9ac9657, a6d94bc; review `review-1d611036dd9129e5` |
-| T9a | S10 | writer, parallel with T9c | pending | |
-| T9c | S12 | writer, parallel with T9a | pending | |
-| T9b | S11 | writer, after T9a | pending | |
-| T9d | S13 | writer, after T9b | pending | |
+| T9a | S10 | writer, parallel with T9c | done (L24) | 641ac71, f413c0d |
+| T9c | S12 | writer, parallel with T9a | done (L24) | 39ff231, 5404d18; review `review-eab02c2a96eb3c7b` |
+| T9b | S11 | writer, after T9a | done (L24) | 08d786e..ed6df32, ebb1c41, 6b5fe78..516a32d; reviews `review-697e78baee70519a`, `review-41e2929584b96e25` |
+| T9d | S13 | writer, after T9b | in progress | |
 
 ### T2 design (parent, binding for the writers)
 
@@ -628,3 +628,24 @@ Order: T9a and T9c run in parallel (disjoint surfaces), then T9b, then T9d. Ever
   - `askAssistant` and "Preguntar a Warren" stay.
   - Checks: type-check 0; 118 files / 1680 tests in components, statistics, dashboard, AI and resumen; no trace of "Explicar" remains.
   - Recon of the asset pages (explorer) is summarised in the T9 design.
+- L24 (2026-12-06) T9a, T9c and T9b done.
+  - T9a (641ac71), RED then GREEN: `healthAnswer` and the "¿Está sana?" card with a "¿Qué mira?" disclosure.
+    - The parent's fix (f413c0d) detects banks and insurers by Yahoo industry (`^(banks|insurance(?!\s*brokers))`). With no industry, the sector decides. All four indicators are skipped for them, cash flow included, so Visa or an asset manager reads like any company.
+  - T9c (39ff231): `get_fundamentals` and `get_on_details`, the ON page context, two eval cases.
+    - Review of `8739a04..39ff231`, escalated as item 2: APPROVED (`review-eab02c2a96eb3c7b`).
+    - Advisories fixed by the parent (5404d18), RED then GREEN: the ON schedule falls back to the first payment after the data date when `nextPayDate` doesn't match; the issuer is clipped; "tanta caja como deuda" at zero; docstring.
+  - T9b, by a writer, 4 commits (08d786e..ed6df32): migration 061 with its RLS proof, `generateAssetAnalysis` (data block = `compactFundamentals` + 3 annual years + the user's position), GET and POST `/api/ai/asset-analysis`, and `AnalysisCard`.
+    - Review of `5404d18..ed6df32`, item 2: APPROVED (`review-697e78baee70519a`). The CRITICAL R4-1 (POST returned the raw row) was refuted, because the code returns `shown(stored)`.
+    - Visual check by a writer (ebb1c41): the three answer cards as one row at ≥1440, a visible "¿Qué mira?" chevron, idle and error rows without `justify-between`, a pulsing "Analizando…".
+    - Advisory fixes (6b5fe78..516a32d), RED then GREEN:
+      - 061 bounds ticker 1–40 and provider and model 1–100 (edited in place: 061 has never been applied);
+      - POST links the request's abort to the generation;
+      - GET reads a stored analysis even when the rate limiter is down;
+      - the card is keyed by ticker;
+      - the Resumen tests stub `fetch`.
+    - Review of `ed6df32..516a32d`, item 2: APPROVED (`review-41e2929584b96e25`).
+  - Full suite at 516a32d: 5137/5137; type-check, lint and the scripts type-check 0; RLS proofs 057, 058+059, 060 and 061 ALL ASSERTIONS PASSED.
+  - Open, accepted:
+    - a client that leaves mid-generation discards the work (by design);
+    - GET is not throttled while the rate limiter is down (reads only).
+
