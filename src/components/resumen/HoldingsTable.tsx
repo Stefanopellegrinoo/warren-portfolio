@@ -19,8 +19,10 @@ const COLUMNS: { key: SortKey; label: string; numeric: boolean }[] = [
 const signColor = (n: number | null) => (n === null ? 'text-ink-3' : n > 0 ? 'text-ok' : n < 0 ? 'text-danger' : '')
 
 /** Every column, one group per asset type, sorted by the column the user tapped. */
-export default function HoldingsTable({ rows, sort, onSort, onSell }: {
+export default function HoldingsTable({ rows, sort, onSort, onSell, changeLabel }: {
   rows: HoldingRow[]
+  /** Names the period of the change column when it is not today's ("1 sem", "1 mes", "en el año"). */
+  changeLabel?: string
   sort: Sort
   onSort: (sort: Sort) => void
   onSell: (ticker: string) => void
@@ -35,7 +37,7 @@ export default function HoldingsTable({ rows, sort, onSort, onSell }: {
         <caption className="sr-only">Tenencias. Ordená con los botones del encabezado.</caption>
         <thead>
           <tr className="border-b border-line-strong text-[13px] text-ink-3">
-            {COLUMNS.map(c => (
+            {COLUMNS.map(c => c.key === 'dayChangePct' && changeLabel ? { ...c, label: changeLabel } : c).map(c => (
               <th
                 key={c.key}
                 scope="col"
@@ -71,7 +73,7 @@ export default function HoldingsTable({ rows, sort, onSort, onSell }: {
                   {r.value === null ? '—' : formatNumber(r.value)}
                   {r.estimated && r.value !== null && <span className="block text-[13px] text-ink-3">estimado</span>}
                 </td>
-                <td className={`py-2.5 pr-3 text-right ${signColor(r.dayChangePct)}`}>{r.dayChangePct === null ? 'Sin precio' : formatPct(r.dayChangePct, { digits: 1 })}</td>
+                <td className={`py-2.5 pr-3 text-right ${signColor(r.dayChangePct)}`}>{r.dayChangePct === null ? (changeLabel ? 'Sin dato' : 'Sin precio') : formatPct(r.dayChangePct, { digits: 1 })}</td>
                 <td className={`py-2.5 pr-3 text-right ${signColor(r.pnl)}`}>{r.pnl === null ? '—' : formatNumber(r.pnl, { sign: true })}</td>
                 <td className={`py-2.5 pr-3 text-right ${signColor(r.pnlPct)}`}>{formatPct(r.pnlPct, { digits: 1 })}</td>
                 <td className="py-2.5 pr-3 text-right">{formatNumber(r.weightPct, { decimals: 1 })} %</td>

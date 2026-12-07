@@ -17,6 +17,9 @@ const chat = await import('../chat/route')
 const chats = await import('../chats/route')
 const usage = await import('../usage/route')
 const plan = await import('../plan/route')
+const summary = await import('../summary/route')
+const filter = await import('../filter/route')
+const analysis = await import('../asset-analysis/route')
 const one = await import('../chats/[id]/route')
 const proposal = await import('../chats/[id]/proposals/[proposalId]/route')
 
@@ -33,6 +36,10 @@ const cases: [string, () => Promise<Response>][] = [
   ['GET chats', () => chats.GET()],
   ['GET usage', () => usage.GET()],
   ['GET plan', () => plan.GET()],
+  ['GET summary', () => summary.GET()],
+  ['GET asset-analysis', () => analysis.GET(new NextRequest('http://localhost/x?ticker=MELI'))],
+  ['POST asset-analysis', () => analysis.POST(req('POST', { ticker: 'MELI' }))],
+  ['POST filter', () => filter.POST(req('POST', { query: 'cedears' }))],
   ['GET chat', () => one.GET(req('GET'), { params: { id: CHAT } })],
   ['DELETE chat', () => one.DELETE(req('DELETE'), { params: { id: CHAT } })],
   ['PATCH proposal', () => proposal.PATCH(req('PATCH', { status: 'created' }), { params: { id: CHAT, proposalId: 'p1' } })],

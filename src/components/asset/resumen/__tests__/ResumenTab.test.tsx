@@ -1,4 +1,4 @@
-import { describe, it, expect, vi, afterEach } from 'vitest'
+import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
 import { createRoot } from 'react-dom/client'
 import { act } from 'react-dom/test-utils'
 import { METRICS, type MetricId } from '@/lib/fundamentals/catalog'
@@ -37,14 +37,22 @@ function page(over: Partial<AssetPage> = {}, today: Partial<Record<MetricId, num
   }
 }
 
-afterEach(() => { document.body.innerHTML = '' })
+// The "Análisis con IA" card reads on mount: no test here touches the network.
+const none = () => new Response(JSON.stringify({ status: 'none' }), { status: 200 })
+const fetchMock = vi.fn<(url: string) => Promise<Response>>()
+beforeEach(() => {
+  fetchMock.mockReset().mockImplementation(async () => none())
+  vi.stubGlobal('fetch', fetchMock)
+})
+afterEach(() => { document.body.innerHTML = ''; vi.unstubAllGlobals() })
 
 async function mount(p: AssetPage, onOpen = vi.fn()) {
   const el = document.createElement('div')
   document.body.appendChild(el)
   const root = createRoot(el)
   await act(async () => root.render(<ResumenTab page={p} onOpen={onOpen} />))
-  return { el, onOpen }
+  const rerender = (next: AssetPage) => act(async () => root.render(<ResumenTab page={next} onOpen={onOpen} />))
+  return { el, onOpen, rerender }
 }
 
 const text = (node: Element | null | undefined) => (node?.textContent ?? '').replace(/[  ]/g, ' ').replace(/\s+/g, ' ')
@@ -63,6 +71,33 @@ describe('ResumenTab', () => {
     expect(text(price)).toContain('Más cara que sus parecidas')
     expect(text(price)).toContain('P/E 44 contra 24 de mediana')
     expect(price.querySelector('[data-tone="warn"]')).not.toBeNull()
+  })
+
+  it('adds "¿Está sana?" after the two, with its pill, sentence, rows and what it looks at', async () => {
+    const { el, onOpen } = await mount(page({}, { debtToEquity: 2.34, currentRatio: 2, fcfPerShare: -1 }))
+
+    const titles = [...el.querySelectorAll('section > h3')].map((h) => text(h)).slice(0, 3)
+    expect(titles).toEqual(['¿Le va bien como empresa?', '¿Está cara?', '¿Está sana?'])
+    const health = card(el, '¿Está sana?')!
+    expect(text(health)).toContain('Mucha deuda')
+    expect(text(health)).toContain('No: debe 2,3 veces su patrimonio y no genera caja libre.')
+    expect(health.querySelector('[data-tone="danger"], [data-tone="bad"]')).not.toBeNull()
+    expect([...health.querySelectorAll('ul button')].map((b) => text(b))).toEqual([
+      'Deuda / patrimonio 2,34', 'Liquidez corriente 2,00', 'Flujo de caja libre −1,00',
+    ])
+    act(() => health.querySelectorAll('ul button')[2].dispatchEvent(new MouseEvent('click', { bubbles: true })))
+    expect(onOpen).toHaveBeenLastCalledWith('fcfPerShare')
+    const reads = health.querySelector('details')!
+    expect(text(reads.querySelector('summary'))).toBe('¿Qué mira?')
+    for (const word of ['Deuda / patrimonio', 'Liquidez corriente', 'Flujo de caja libre', 'Deuda neta / EBITDA']) expect(text(reads)).toContain(word)
+  })
+
+  it('says "Sin datos suficientes" in the health card when no indicator has data', async () => {
+    const { el } = await mount(page())
+
+    const health = card(el, '¿Está sana?')!
+    expect(text(health)).toContain('Sin datos suficientes.')
+    expect(health.querySelector('[data-tone]')).toBeNull()
   })
 
   it("each answer's numbers open their row in Números", async () => {
@@ -158,5 +193,31 @@ describe('ResumenTab', () => {
     const { el } = await mount(page({ profile: { ...PROFILE, nextEarningsDate: '2020-01-30' } }))
 
     expect(text(card(el, 'Resultados'))).toContain('Todavía no hay fecha para sus próximos resultados.')
+  })
+
+  it('ends with the "Análisis con IA" card (T9b), full width, reading the stored analysis of the ticker; none without balances', async () => {
+    const { el } = await mount(page())
+    const sections = [...el.querySelectorAll('section')]
+    expect(text(sections.at(-1)!.querySelector('h3'))).toBe('Análisis con IA')
+    expect(sections.at(-1)!.className).toContain('lg:col-span-2')
+    expect(fetchMock).toHaveBeenCalledWith('/api/ai/asset-analysis?ticker=MELI')
+    document.body.innerHTML = ''
+    fetchMock.mockClear()
+    const bare = await mount(page({ metrics: null }))
+    expect(card(bare.el, 'Análisis con IA')).toBeUndefined()
+    expect(fetchMock).not.toHaveBeenCalled()
+  })
+
+  it('the analysis card follows its ticker: another ticker reads again and never shows the old analysis', async () => {
+    const analysis = { ticker: 'MELI', asOf: '2026-06-30', text: '- texto de MELI', provider: 'p', model: 'm', createdAt: '2026-12-06T09:00:00.000Z' }
+    fetchMock.mockImplementation(async url => (url.endsWith('ticker=MELI') ? new Response(JSON.stringify({ status: 'ready', analysis }), { status: 200 }) : none()))
+    const { el, rerender } = await mount(page())
+    expect(text(card(el, 'Análisis con IA'))).toContain('texto de MELI')
+
+    await rerender(page({ ticker: 'AAPL' }))
+
+    expect(fetchMock).toHaveBeenLastCalledWith('/api/ai/asset-analysis?ticker=AAPL')
+    expect(text(card(el, 'Análisis con IA'))).not.toContain('texto de MELI')
+    expect(text(card(el, 'Análisis con IA'))).toContain('Analizar con IA')
   })
 })

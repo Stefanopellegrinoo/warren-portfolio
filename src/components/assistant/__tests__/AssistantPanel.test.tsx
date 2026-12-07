@@ -15,12 +15,14 @@ vi.hoisted(() => {
 
 vi.mock('sonner', () => ({ toast: { success: vi.fn(), error: vi.fn() } }))
 import AssistantPanel from '../AssistantPanel'
-import { isAssistantBusy } from '../open-state'
+import { askAssistant, clearAssistantQuestion, isAssistantBusy, pendingAssistantQuestion } from '../open-state'
 import { ADVICE_NOTICE, REFUSAL, RETRACTION } from '@/lib/ai/guard'
 import { useChartStore } from '@/lib/store/chart-store'
 
 ;(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true
-afterEach(() => { vi.unstubAllGlobals(); document.body.innerHTML = '' })
+// Every mounted panel listens to askAssistant: unmount them, or a finished test's panel would answer the next one's question.
+const roots: ReturnType<typeof createRoot>[] = []
+afterEach(() => { act(() => { roots.splice(0).forEach(r => r.unmount()) }); vi.unstubAllGlobals(); document.body.innerHTML = '' })
 
 const settings = { provider: 'anthropic', model: 'claude-x', hasKey: true, updatedAt: '2026-12-01T10:00:00Z' }
 const alert = { ticker: 'GGAL', type: 'price', name: 'GGAL baja de 6.000', operator: 'crosses_below', value: 6000, source: 'price', target: 'value', timeframe: null, periods: null, color: null }
@@ -53,6 +55,7 @@ async function mount(handler: Handler, o: { pathname?: string; open?: boolean; o
   const el = document.createElement('div')
   document.body.appendChild(el)
   const root = createRoot(el)
+  roots.push(root)
   const onClose = o.onClose ?? vi.fn()
   const render = (open: boolean) => act(async () => { root.render(<AssistantPanel open={open} onClose={onClose} pathname={o.pathname ?? '/dashboard'} />) })
   await render(o.open ?? true)
@@ -276,6 +279,7 @@ describe('AssistantPanel: suggestions and empty state', () => {
     ['/trading', '¿Qué alertas tengo cerca de este precio?'],
     ['/history', '¿Cuánto compré este mes?'],
     ['/ons/mi-cartera', '¿Cómo viene mi cartera hoy?'],
+    ['/ons/ARYPF0000012', '¿Cómo viene esta ON?'],
   ])('on %s the first suggestion is "%s"', async (pathname, first) => {
     const { el } = await mount(ready(), { pathname })
     expect(chips(el)[0]).toBe(first)
@@ -320,6 +324,31 @@ describe('AssistantPanel: context', () => {
     const { calls, send } = await mount(reply, { pathname: '/activo/BCBA%3AGGAL' })
     await send('hola')
     expect(chatCall(calls)[0].body).toEqual({ message: 'hola', context: { path: '/activo/BCBA%3AGGAL', ticker: 'BCBA:GGAL' } })
+  })
+
+  it('sends the ISIN as the open ticker on an ON page', async () => {
+    const { calls, send } = await mount(reply, { pathname: '/ons/arypf0000012' })
+    await send('hola')
+    expect(chatCall(calls)[0].body).toEqual({ message: 'hola', context: { path: '/ons/arypf0000012', ticker: 'ARYPF0000012' } })
+  })
+
+  it('does not take another /ons page for an ON', async () => {
+    const { calls, send } = await mount(reply, { pathname: '/ons/mi-cartera' })
+    await send('hola')
+    expect(chatCall(calls)[0].body).toEqual({ message: 'hola', context: { path: '/ons/mi-cartera' } })
+  })
+
+  it.each([
+    ['get_fundamentals', 'Leyendo el balance…'],
+    ['get_on_details', 'Leyendo la ON…'],
+  ])('says what %s is doing: "%s"', async (name, status) => {
+    const live = liveStream()
+    const { el, send } = await mount(ready((url) => url === '/api/ai/chat' ? live.response : json({})))
+    await send('cómo viene')
+    await live.push(sse({ type: 'tool', name }))
+    expect(el.textContent).toContain(status)
+    await live.push(sse({ type: 'done' }))
+    await live.close()
   })
 
   it('sends the chart symbol only on /trading', async () => {
@@ -884,5 +913,124 @@ describe('AssistantPanel: saved chats', () => {
     await click('Alertas')
     expect(el.textContent).toContain('No encontramos ese chat.')
     expect(el.querySelectorAll('[data-chat]')).toHaveLength(2)
+  })
+})
+
+// odd/tasks/ai-experience.md T6 (S3, S5): askAssistant opens the panel with a question ready to send.
+describe('AssistantPanel: askAssistant', () => {
+  const answered = (live?: ReturnType<typeof liveStream>): Handler => ready((url, init) => {
+    if (url !== '/api/ai/chat') return json({})
+    if (live) { init?.signal?.addEventListener('abort', live.error); return live.response }
+    return new Response(sse({ type: 'chat', chatId: 'c-new', title: 't' }, { type: 'text', text: 'Respuesta' }, { type: 'done' }))
+  })
+  const ask = (text: string) => act(async () => { askAssistant(text) })
+  afterEach(() => { clearAssistantQuestion(); localStorage.clear() })
+
+  it('opens the panel on this device and sends the question as a user message once ready', async () => {
+    const { el, calls } = await mount(answered())
+    await ask('¿Cómo viene GGAL en mi cartera?')
+    await flush()
+    expect(localStorage.getItem('warren-assistant-open')).toBe('1')
+    expect(chatCall(calls).map(c => c.body)).toEqual([{ message: '¿Cómo viene GGAL en mi cartera?', context: { path: '/dashboard' } }])
+    expect(el.querySelector('[data-role="user"]')!.textContent).toBe('¿Cómo viene GGAL en mi cartera?')
+    expect(pendingAssistantQuestion()).toBeNull()
+    expect(el.textContent).toContain('Respuesta')
+  })
+
+  it('starts a new chat: no chat id, and the previous conversation is gone', async () => {
+    const { el, calls, send } = await mount(answered())
+    await send('primera')
+    await ask('segunda')
+    await flush()
+    expect(chatCall(calls).map(c => c.body)).toEqual([
+      { message: 'primera', context: { path: '/dashboard' } },
+      { message: 'segunda', context: { path: '/dashboard' } },
+    ])
+    expect([...el.querySelectorAll('[data-role="user"]')].map(u => u.textContent)).toEqual(['segunda'])
+  })
+
+  it('from the chat list it shows the new conversation', async () => {
+    const { el, click } = await mount(answered())
+    await click('Chats')
+    await ask('desde la lista')
+    await flush()
+    expect(el.querySelector('[data-role="user"]')!.textContent).toBe('desde la lista')
+  })
+
+  it('while the panel has not loaded its settings it waits, then sends once ready', async () => {
+    const { calls, render } = await mount(answered(), { open: false })
+    await ask('antes de cargar')
+    expect(calls).toEqual([])
+    expect(pendingAssistantQuestion()).toBe('antes de cargar')
+    await render(true)
+    await flush()
+    expect(chatCall(calls).map(c => (c.body as { message: string }).message)).toEqual(['antes de cargar'])
+    expect(pendingAssistantQuestion()).toBeNull()
+  })
+
+  it('never aborts a stream in progress: it waits until the answer ends, then sends in a new chat', async () => {
+    const live = liveStream()
+    const { el, calls, send } = await mount(answered(live))
+    await send('larga')
+    await live.push(sse({ type: 'chat', chatId: 'c1', title: 't' }, { type: 'text', text: 'Un poco' }))
+    await ask('en espera')
+    await flush()
+    expect(chatCall(calls)).toHaveLength(1)
+    expect(chatCall(calls)[0].signal!.aborted).toBe(false)
+    expect(el.textContent).toContain('Un poco')
+    expect(pendingAssistantQuestion()).toBe('en espera')
+    await live.push(sse({ type: 'done' }))
+    await live.close()
+    await flush()
+    expect(chatCall(calls)).toHaveLength(2)
+    expect(chatCall(calls)[1].body).toEqual({ message: 'en espera', context: { path: '/dashboard' } })
+    expect(chatCall(calls)[0].signal!.aborted).toBe(false)
+  })
+
+  it('a second ask before the first is sent replaces it', async () => {
+    const live = liveStream()
+    const { calls, send } = await mount(answered(live))
+    await send('larga')
+    await ask('primera pregunta')
+    await ask('segunda pregunta')
+    expect(pendingAssistantQuestion()).toBe('segunda pregunta')
+    await live.push(sse({ type: 'done' }))
+    await live.close()
+    await flush()
+    expect(chatCall(calls).map(c => (c.body as { message: string }).message)).toEqual(['larga', 'segunda pregunta'])
+  })
+
+  it('is dropped when the assistant is not set up: the setup state stays and nothing is sent', async () => {
+    const { el, calls } = await mount(() => json({ providers: [], settings: null }))
+    await ask('sin configurar')
+    await flush()
+    expect(calls.filter(c => c.url === '/api/ai/chat')).toEqual([])
+    expect(pendingAssistantQuestion()).toBeNull()
+    expect(el.textContent).toContain('Falta conectar un proveedor de IA')
+  })
+
+  it('is dropped when the server is not configured', async () => {
+    const { el, calls } = await mount(() => json({ error: 'x' }, 503))
+    await ask('sin servidor')
+    await flush()
+    expect(calls.filter(c => c.url === '/api/ai/chat')).toEqual([])
+    expect(pendingAssistantQuestion()).toBeNull()
+    expect(el.textContent).toContain('El asistente no está configurado en este servidor.')
+  })
+
+  it('is dropped when the settings fail to load: the error shows, and a retry does not resurrect it', async () => {
+    let fail = true
+    const { el, calls, click } = await mount((url) => {
+      if (url === '/api/ai/settings') return fail ? json({ error: 'boom' }, 500) : json({ providers: [], settings })
+      return json({ chats: [] })
+    })
+    await ask('con error')
+    await flush()
+    expect(pendingAssistantQuestion()).toBeNull()
+    expect(el.textContent).toContain('No se pudo cargar el asistente.')
+    fail = false
+    await click('Reintentar')
+    await flush()
+    expect(calls.filter(c => c.url === '/api/ai/chat')).toEqual([])
   })
 })

@@ -26,6 +26,15 @@ Runner: vitest (`npm test`), `npm run type-check`, `npm run lint`; browser scree
   - OpenCode Go amounts come from the provider. Claude amounts are estimated from Anthropic's public prices, marked "estimado". A model missing from the table shows "sin precio".
   - For OpenCode Go, a "Tu plan" card shows the live 5-hour, weekly and monthly meters, with their reset times.
 
+- S10 The asset page helps analyse the company, mostly without AI. L22:
+  - "no banque que este en cada dato, pense que linibas a poner mas en la ficha de ons y acciomes para ayudar al usuario a entender el balance, podwr analizar bien la accion";
+  - "lo unico es que hay datos que se pueden responder sin la ia, la ia mo va para todo, seamos inteligiemtes con esti";
+  - answer: "Lectura del balance sin IA (recomendado)" ("Warren calcula los indicadores clave (deuda sobre patrimonio, márgenes, crecimiento, liquidez, P/E contra su sector) y los marca bien / ojo / mal con una explicación fija de qué mide cada uno. Instantáneo y sin gastar cuota.").
+- S11 AI analysis on demand. L22: "Análisis con IA a pedido" ("Un botón "Analizar con IA" que junta esos indicadores en una lectura: fortalezas, riesgos y qué mirar. Solo cuando lo pedís, y queda guardado hasta que salga el próximo balance.").
+- S12 The chat knows the asset page. L22: "Que el chat conozca la ficha" ("Al preguntar desde la ficha, el asistente tiene los datos del balance de ese activo para que puedas repreguntar").
+- S13 ONs. L22: "ONs: indicadores de la ON y del emisor" ("TIR, duration, próximos cupones y amortizaciones calculados por Warren, más la salud del emisor (deuda, caja, capacidad de pago). La IA solo si pedís el análisis.").
+- S5 is withdrawn. L22: "Sacarlo de todos lados (recomendado)" ("Se va el botón de cada número. Si querés saber de dónde sale algo, lo preguntás en el chat como cualquier otra cosa.").
+
 Every new use keeps the guardrails (`odd/tasks/ai-guardrails.md`): user-typed text goes through the classifier, and every model answer goes through the output rail. Each phase-B use adds its cases to `npm run eval:ai`.
 
 ## Tasks
@@ -42,7 +51,14 @@ Every new use keeps the guardrails (`odd/tasks/ai-guardrails.md`): user-typed te
 | T2f | S7 | writer, parallel with T4b | done (L12) | commit 169cb88 |
 | T4b | S8 (UI) | writer, parallel with T2f | done (L12) | commit c6ef58e |
 | T4a | S8 (server; Risk item 2: a new table under RLS) | writer, after T2f | done (L13) | commits 47444b8..7e751a1, 133e940..0dfa225 + tie-break; review `review-da8c50004f70c45d`, `review-1dc5a586b6a1bb82` |
-| T3 | S3–S6 | phase B: plan each use (design + spec details) after T2 ships | pending | |
+| T3 | S3–S6 | phase B: plan each use (design + spec details) after T2 ships | done (L18) | order and data decisions |
+| T6 | S3, S5 | writer (branch `feat/ai-uses`, stacked on PR #76) | done (L19) | commits 7212c6d, 9a81478, 9aff3d4, 59eddde |
+| T7 | S4 | daily summary: design (above), then writer | done (L20) | commits 0e0bb24..2bc61c3, 0166aac, 45ffacf; review `review-342d9f455656a9de` |
+| T8 | S6 | search: sector and period data, then the filter | done (L21) | commits 7415a13, 7a04355, 257684c, 125a0ea, 9ac9657, a6d94bc; review `review-1d611036dd9129e5` |
+| T9a | S10 | writer, parallel with T9c | done (L24) | 641ac71, f413c0d |
+| T9c | S12 | writer, parallel with T9a | done (L24) | 39ff231, 5404d18; review `review-eab02c2a96eb3c7b` |
+| T9b | S11 | writer, after T9a | done (L24) | 08d786e..ed6df32, ebb1c41, 6b5fe78..516a32d; reviews `review-697e78baee70519a`, `review-41e2929584b96e25` |
+| T9d | S13 | writer, after T9b | done (L27) | 36aefeb..d628746, 1201bcc, f886add, fdb7bf9; reviews `review-cece03efb85b1313`, `review-490a46f863532fc6` |
 
 ### T2 design (parent, binding for the writers)
 
@@ -206,6 +222,180 @@ Research (L16):
 - The by-model table adds a "Gasto" column: the amount, "estimado" when it applies, or "sin precio" when null.
 - The note becomes: "El gasto de OpenCode Go lo informa OpenCode; dentro del plan te cobran USD 0. El de Claude es un estimado con los precios públicos de Anthropic."
 
+### Phase B design, T6 (parent, binding for the writer)
+
+The asset and chart buttons (S3) and the "Explicar" buttons (S5) share one mechanism: open the panel with a question ready to send.
+
+- **Mechanism.** `open-state.ts` exports `askAssistant(text)`. It stores one pending question (a module variable plus an event, like the busy store), opens the panel and dispatches the event.
+- **How the panel uses it:**
+  - It sends the pending question only when `phase === 'ready'`, in a new chat.
+  - If a stream is running, it waits until `sending` is false and never aborts it.
+  - In the `setup`, `unavailable` or `error` phases it drops the pending question, and the panel shows that state.
+  - A second `askAssistant` before the first is sent replaces it.
+- **S3.**
+  - `AskAssistantButton` (client, `src/components/assistant/`) is labelled "Preguntar a Warren", with the sparkles icon. Its question is the existing suggestion text from `suggestions.ts` (`¿Cómo viene <TICKER> en mi cartera?`).
+  - It goes in the right column of `AssetHeader.tsx`, next to "Ver gráfico", and in the desktop trading `Header.tsx`, for the chart symbol (hidden for the portfolio symbol, like `WatchStar`).
+  - `PhoneBar` keeps its toggle; the panel already shows that symbol's chips.
+- **S5.**
+  - Each figure of `ValueSection.tsx` gets a small "Explicar" icon button, with `aria-label` "Explicar <etiqueta>": the portfolio value, the day result, the open result, the realized result and "Costo + caja". So do the KPIs of `/statistics` and `DetailedStats.tsx`, through a new optional `explain` prop on `KpiCard`.
+  - The question is plain Spanish: `Explicame <etiqueta>: <valor mostrado>. En Warren se calcula así: <definición>. ¿De dónde sale en mi cartera?`
+  - The definitions live in one place, `src/lib/ai/explain.ts`. They must match the code: both branches of `headline()` (with and without currency views) and the selected currency, `currency.ts` and `multicurrency.ts`, and each statistics KPI's real computation. The writer reads those functions; it never invents a formula.
+  - The question goes through the input classifier like any typed message.
+- Visual check of the buttons at 1440 and 390px.
+
+### Phase B design, T7: daily summary (parent, binding for the writer)
+
+S4 runs on its own once a day (L2: "Puede correr sola, una vez por día").
+
+**Migration 060, `ai_daily_summaries`.** It follows 058's pattern (header, `begin`/`commit`, rollback, RLS proof) and has these columns:
+
+- `id uuid pk default gen_random_uuid()`;
+- `user_id uuid not null`, referencing `auth.users` with `on delete cascade`;
+- `day date not null`, the Argentina date;
+- `text text not null`, with a named check that it is between 1 and 4000 characters;
+- `provider text not null`, `model text not null`;
+- `created_at timestamptz not null default now()`;
+- `unique (user_id, day)`.
+
+RLS is on. It revokes all from anon and authenticated, then grants select and insert to authenticated, with owner-only policies (`auth.uid() = user_id`). There is no update or delete: one summary per day. A user can insert their own made-up summary, which only they see. The RLS proof is `scripts/ai-summary-rls-proof.sh`, after 057–059.
+
+**`src/lib/ai/summary.ts`: `generateDailySummary({ supabase, userId, settings, signal })`.**
+
+- Data:
+  - `loadPositionsPayload(supabase, userId, argentinaDate())`, trimmed to totals, the day change and the positions (ticker, value, weight, day %, result, result %);
+  - the user's active price alerts with ticker, operator, value and the distance to the current price. Alert names are free text and are left out.
+- An empty portfolio returns `{ kind: 'empty' }` with no model call.
+- One `streamChat` call:
+  - system: `buildSystemPrompt(undefined, canary)` plus the summary instruction;
+  - the data as one JSON block marked as data, never instructions;
+  - no tools, `maxTokens: 800`.
+- The instruction, in Spanish: 3 to 5 bullets on what moved today, which positions weighed most in the day's result, and which alerts are within 3% of firing. Amounts carry their currency. No opinions or advice. When the market has not opened yet today, say the moves are from the last session.
+- The full text goes through `violatesOutput(text, canary)`. A violation, empty text or a provider error returns `{ kind: 'error', message }` and nothing is stored.
+- Token usage is recorded as one `ai_usage` row, kind `answer`, `chat_id` null. This reuses or extracts `recordUsage`, with the same cost rules as S9.
+
+**`GET /api/ai/summary`.**
+
+- Session only: 503, 401 and 500 as in the other AI routes.
+- No settings: 200 `{ status: 'not_set_up' }`.
+- It reads today's row through the session client. When the row exists it answers 200 `{ status: 'ready', summary: { day, text, provider, model, createdAt } }`.
+- Otherwise it generates the summary:
+  - rate limit `rl:ai-summary:${id}`, 10 per 60 seconds;
+  - a 60-second overall timeout;
+  - the insert is `on conflict (user_id, day) do nothing`, then the row is read again, so two tabs end with the same summary (`ponytail:` at most one duplicate provider call per day);
+  - an empty portfolio answers `{ status: 'empty' }`, an error `{ status: 'error', message }`, and success `{ status: 'ready', … }`.
+- It never returns or logs the key.
+- It joins `src/app/api/ai/__tests__/not-configured.test.ts`.
+
+**UI: `DailySummaryCard` in `src/components/resumen/`**, placed on `src/app/dashboard/page.tsx` right after `ValueSection`.
+
+- Title "Resumen del día", the Argentina date, the text rendered with `RichText`, and a small footer "Lo armó tu asistente con <modelo> · se renueva mañana".
+- The button "Preguntar más" calls `askAssistant('Contame más del resumen de hoy de mi cartera.')`.
+- While generating, a skeleton with "Armando el resumen de hoy…", which can take several seconds.
+- `error` shows a quiet line with "Reintentar". `not_set_up` shows one line linking to `/asistente`: "Configurá el asistente para ver un resumen de tu cartera cada día." `empty` hides the card.
+- It fetches once per page load and never polls.
+- Warren tokens only, works at 390px, verified visually.
+
+Risk item 2: a new per-user table under RLS, and an automatic spend of the user's own quota.
+
+### Phase B design, T8: natural-language search (parent, binding for the writers)
+
+Owner (L18): "Sí, sector y variación por período (recomendado)". The model never answers with prose here. It writes a validated filter, and the app applies it to the holdings, so the numbers shown are always Warren's.
+
+**T8a, the data: `GET /api/portfolio/insights`.**
+
+- Session only. For each held stock and CEDEAR it returns `{ ticker, sector, change1w, change1m, changeYtd }`.
+- `sector` is in Spanish, through the existing `sectorName()`, from the Yahoo asset profile already used in `src/lib/fundamentals/`. It is cached in Redis for 7 days per ticker.
+- The changes are fractions computed from daily closes (`fetchDailyBars`, split-adjusted the way the app already does). They are cached for 6 hours per ticker. `changeYtd` is measured from the last close of the previous year.
+- ONs get `sector: 'Renta fija (ON)'` and null changes. Any value that cannot be read is null; one ticker's failure never fails the rest.
+- At most 60 tickers, fetched with limited concurrency. `ponytail:` per-ticker cache, a batch source if portfolios grow.
+
+**T8b, the filter: `POST /api/ai/filter`, body `{ query }` (1–300 characters).**
+
+- Session only. It answers 503 or 409 like the chat. Rate limit `rl:ai-filter:${id}`, 20 per 60 seconds.
+- The query goes through `classifyMessage`. `fuera_de_tema` or `inyeccion` answers `{ status: 'refused', message: REFUSAL }`.
+- One `streamChat` call, with no tools and `maxTokens: 400`. Its system prompt describes the filter schema and the user's sectors present today (the distinct `sector` values), and asks for JSON only.
+- The output is parsed with zod against this schema, all fields optional:
+  - `kinds`: `('stock'|'cedear'|'on')[]`;
+  - `markets`: `('BCBA'|'US')[]`;
+  - `sectors`: `string[]`, each one of the given sectors;
+  - `period`: `'day'|'1w'|'1m'|'ytd'`;
+  - `minChangePct`, `maxChangePct` (fractions, applied to the period's change);
+  - `minPnlPct`, `maxPnlPct`;
+  - `minWeightPct`, `maxWeightPct`;
+  - `sort`: `{ key: 'value'|'weight'|'change'|'pnlPct', dir: 'asc'|'desc' }`;
+  - `label`: a Spanish summary of at most 80 characters, which must pass `violatesOutput`.
+- Invalid JSON or schema answers `{ status: 'error', message: 'No pude armar ese filtro. Probá de otra forma.' }`. Valid answers `{ status: 'ok', filter }`.
+- Usage is recorded like the summary.
+
+**T8c, UI on Resumen's holdings.**
+
+- A search box above "Tenencias", with the placeholder "Buscá en tus posiciones: «CEDEARs tecnológicos», «lo que cayó más de 10% este mes»". It is a form, and Enter sends.
+- While waiting it shows a spinner. Then it shows the filter as chips (the `label`, plus one removable chip per criterion), with "Limpiar".
+- The filter is applied client-side to the holdings rows, enriched with the insights data, which is loaded once on first use.
+- When `period` is not `day`, the list and the table show that period's change instead of the day's, labelled "1 sem", "1 mes" or "en el año".
+- No match: "Ninguna posición cumple ese filtro." A refusal or error shows a quiet line.
+- The filter is not persisted.
+- Warren tokens only, works at 390px, verified visually.
+
+### Asset page design, T9 (parent, binding for the writers)
+
+Recon (L23): the asset page already computes a lot without AI, and T9 reuses it.
+
+- Resumen tab: `AnswerCard` "¿Le va bien?" (`businessAnswer`, growth + net margin) and "¿Está cara?" (`priceAnswer`, P/E vs TradingView peers and its own 5-year median) in `src/lib/fundamentals/summary.ts`.
+- Números: 49 metrics with history and `asOf`, plus the full statements.
+- ONs: `src/lib/on-analytics.ts` has TIR, duration, parity, spread and the schedule.
+
+Missing:
+
+- no health reading of debt, liquidity or cash;
+- no AI analysis;
+- the chat gets only `{ path, ticker }`;
+- an ON's issuer is free text, linked to no company.
+
+**T9a, "¿Está sana?" without AI (S10).** `healthAnswer(metrics, statements, sector)` in `summary.ts` is a third `AnswerCard` on the Resumen tab, with the same tone scale (`ok | neutral | warn | bad`) and one fixed sentence. Its thresholds are named constants:
+
+| Indicator | Bien | Ojo | Mal |
+|---|---|---|---|
+| Debt / equity | ≤ 1 | 1 to 2 | > 2 |
+| Current ratio | ≥ 1.5 | 1 to 1.5 | < 1 |
+| Free cash flow, trailing 12 months | > 0 | | ≤ 0 |
+| Net debt / EBITDA, when both exist | ≤ 2 | 2 to 4 | > 4 |
+
+- The overall tone is the worst indicator's. The sentence names the worst one or two in plain Spanish, for example "Debe 2,3 veces su patrimonio y no genera caja libre".
+- Financial-sector companies (banks, insurers) skip debt and liquidity. Their card says those indicators do not apply to banks and points to ROE.
+- A missing indicator is left out. With none left the card says "Sin datos suficientes".
+- The card has the same "¿Qué mira?" fixed text style as the other two. Tests pin every threshold edge.
+
+**T9b, "Analizar con IA" (S11).** It is on request only.
+
+- Migration 061 creates `ai_asset_analyses`: `user_id`, `ticker`, `as_of date` (the fundamentals' latest statement period), `text` (1–4000 characters), `provider`, `model`, `created_at`, with `unique (user_id, ticker, as_of)`. RLS is owner-only, select and insert. It has an RLS proof.
+- `GET /api/ai/asset-analysis?ticker=` returns the stored analysis for the current `as_of`, or `{ status: 'none' }`. It never generates.
+- `POST /api/ai/asset-analysis` with `{ ticker }` generates one:
+  - rate limit 5 per 60 seconds;
+  - one model call over a compact block (the key metrics with `asOf`, three years of revenue, net income and FCF, the three `AnswerCard` results, the peer medians, and the user's position in that ticker if any);
+  - a fixed instruction: "fortalezas, riesgos, qué mirar en el próximo balance", 4 to 6 bullets, no buy or sell advice (the advice notice applies), amounts with their currency;
+  - the output rail;
+  - usage recorded.
+- A new `as_of` means a new balance, so the analysis can be regenerated.
+- UI: a card at the end of the Resumen tab. Before any analysis it shows the button "Analizar con IA" and the line "Usa tu asistente y tu cuota". After, it shows the text (`RichText`), "Basado en el balance al <fecha>" and "Preguntar más" (`askAssistant`). A newer `as_of` shows "Hay un balance nuevo" and the button again.
+
+**T9c, the chat knows the asset page (S12).**
+
+- New read tools in `src/lib/ai/tools.ts`:
+  - `get_fundamentals(ticker)`: a compact subset from `getAssetPage` (key metrics with `asOf`, the three `AnswerCard` results, sector);
+  - `get_on_details(ticker_or_isin)`: from `loadOnAnalyses` (TIR, duration, parity, spread, next payment, the schedule's next 6 rows, issuer).
+- Both get `TOOL_STATUS` strings.
+- `contextOf` and `suggestions.ts` recognise `/ons/[isin]`. The system prompt says that when an asset is open it should use these tools for questions about it.
+
+**T9d, ONs (S13).**
+
+- `src/lib/on-issuers.ts` is a curated map from issuer names to the listed company's ticker, for the main listed issuers (YPF, Pampa, TGS, Telecom, Galicia, Macro, Central Puerto, Edenor, Loma Negra, Aluar, Transener, Arcor if listed), with a `ponytail:` note: a curated list, extend it when an issuer is missing.
+- When mapped, the ON page gets an "Emisor" card: the same `healthAnswer` over that company's fundamentals and a link to its asset page.
+- When not mapped, the card says "No tenemos los balances de este emisor".
+- The ON page also gets "Analizar con IA", the T9b infrastructure with `ticker` set to the ISIN. Its block holds the ON metrics and, when mapped, the issuer's health and key metrics.
+
+Order: T9a and T9c run in parallel (disjoint surfaces), then T9b, then T9d. Every UI part is checked visually.
+
 ## Log
 
 - L1 (2026-12-05, user): "bien, este fue el primer paso recien. Ahora tenemos que mejorar el uso de la ia en la app, tambien quiero mejorar la UI de todo de la ia, quedio muy medio pelo, asi nomas lo hciiste."
@@ -358,3 +548,138 @@ Research (L16):
   - Open, accepted: no cache in front of the plan endpoint (each Estadísticas view makes one call, rate-limited to 30 per 60 s per user); the T5b UI slice assessed medium, not due.
   - Before deploy: apply 058 and then 059 in the Supabase SQL Editor; rerun the live eval with the owner's key (`stream_options`, cost fields).
   - Full suite at 70182a8: 4792/4792, lint 0 errors, the 058 and 059 RLS proof ALL ASSERTIONS PASSED.
+- L18 (2026-12-06, user) "corre todo lo que puedas vos".
+  - Done by the parent:
+    - pushed `feat/ai-experience` and opened PR #76; its CI `test` passed; it is not merged before migrations 058 and 059 are applied and the live eval passes;
+    - recon for phase B (explorer).
+  - Not possible from here:
+    - applying the migrations: the safety policy blocks reading `.env`, and the Supabase CLI is not linked;
+    - the live eval, which needs the owner's key.
+  - The owner's answers for phase B: order "Preguntar + Explicar primero (recomendado)"; search data "Sí, sector y variación por período (recomendado)" ("Traigo el sector de cada activo que tenés (de Yahoo, guardado por una semana) y calculo la variación de 1 semana, 1 mes y en el año con el historial de precios. La búsqueda arma un filtro sobre la tabla de posiciones.").
+  - Recon facts:
+    - The panel has no prompt channel. `send(override)` exists, and the chips call it.
+    - `AssetHeader` is a server component.
+    - The figures come from `headline()` (`src/lib/resumen/currency.ts:46`), which has a branch with currency views and one without.
+    - `KpiCard` renders text only.
+    - No sector column exists. Yahoo `assetProfile` and the TradingView scanner have `sector`, and `fundamentals/summary.ts` translates it.
+    - The portfolio payload has only `day_change_pct`; `fetchDailyBars` gives history.
+    - The daily summary should be one `streamChat` call over `loadPositionsPayload` with the output rail, stored in its own table (migration 060). Not `streamAssistant`, which would create a chat.
+  - Branch `feat/ai-uses` is stacked on `feat/ai-experience` (11b8d91).
+- L19 (2026-12-06) T6 done.
+  - The writer built `askAssistant` and the panel's handling of it (7212c6d), `AskAssistantButton` on the asset header and the desktop trading header (7212c6d), and `src/lib/ai/explain.ts` with the "Explicar" buttons on the statistics KPIs and `KpiCard` (9a81478). Each was RED then GREEN, except `explain.ts`, which was pinned against the computing functions after it was written.
+  - The panel tests now unmount their roots, because each mounted panel listens to `askAssistant`.
+  - `ValueSection` needs `hasViews` and the currency, which only the page knows. The parent wired it in `src/app/dashboard/page.tsx` (9aff3d4).
+  - Visual check by a writer in the scratch preview (`preview-ask`, `preview-trading`): 1440, 1100, 900 and 390px, light and dark, focus, and the panel opening with the question sent.
+    - One gap: "Explicar" floated away from a wrapped figure. Fixed in 59eddde.
+    - The parent viewed 1440, 1440 with the panel and 390. Clean.
+  - Full suite at 59eddde: 4852/4852, type-check 0, lint 0 errors. Assess `c207862..59eddde`: medium, not due.
+  - Open:
+    - The "Explicar" question shows the whole definition in the user's bubble, as specified. A short visible question with the definition sent as hidden context would read better (owner decision).
+    - Sharpe, volatility and drawdown (`RiskMetricsRow.tsx`) have no button.
+    - With the panel open at 1440, the Resumen grid squeezes "Costo + caja", because of the grid's viewport breakpoint.
+- L20 (2026-12-06) T7 done.
+  - Built by a writer, each part RED then GREEN:
+    - migration 060 and `scripts/ai-summary-rls-proof.sh`, 34 PASS (0e0bb24);
+    - `generateDailySummary` and an exported `recordAiUsage` (81464dd);
+    - `GET /api/ai/summary` (23403db);
+    - `DailySummaryCard` after `ValueSection` (2bc61c3).
+  - The first dispatch stopped because the safety policy blocked reading the skill files outside the repo. The relaunch carried the UX checklist in the task.
+  - Full suite at 2bc61c3: 4913/4913; three RLS proofs ALL ASSERTIONS PASSED.
+  - Native review (`8ef0fef..2bc61c3`), escalated as item 2, lenses risk, resilience and reliability: APPROVED (`review-342d9f455656a9de`).
+  - Advisories fixed by a writer (0166aac), each RED then GREEN:
+    - one Argentina day, read by the route and passed in;
+    - holidays closed, through the existing `isBusinessDay` in `src/lib/ar-calendar.ts`;
+    - a rejected rate limiter gives the graceful error;
+    - the generation catch logs only the error's name.
+  - Advisories not fixed:
+    - generation failures return HTTP 200 with `status: 'error'`, by contract;
+    - a generation that times out keeps running, bounded by the rate limit;
+    - a cash-only account hits the rate limit after 10 loads in a minute.
+  - Visual check by a writer: 40 screenshots at 1440 and 390, light and dark, every state.
+    - One gap: figures split across lines at 390. Fixed in 45ffacf with non-breaking spaces before `RichText`.
+    - The parent viewed 390 dark, 1440 light and the loading state. Clean.
+  - Full suite at 45ffacf: 4919 passed. The one file that failed was `holdings-filter.test.ts`, created by the parent during the run, before its module existed. It passes 10/10 since 7415a13.
+  - T8 starts from the contract `src/lib/ai/holdings-filter.ts` (7415a13), shared by the server and the UI writers.
+- L21 (2026-12-06) T8 done.
+  - Contract `src/lib/ai/holdings-filter.ts` by the parent (7415a13), RED then GREEN with 10 tests.
+  - Server by a writer (7a04355):
+    - `loadInsights` and `GET /api/portfolio/insights`. Sector comes from Yahoo through `sectorName()`, with a CEDEAR fallback to the foreign symbol; 1w, 1m and ytd changes come from closes Yahoo already split-adjusts.
+    - `generateFilter` and `POST /api/ai/filter`: classifier, one model call, the first JSON object validated with the contract, sectors pruned, label through the output rail, usage recorded.
+  - UI by a parallel writer (257684c): `applyHoldingsFilter` (`weightPct` is a percentage, so it is compared with bound × 100; changes and P&L are fractions), `HoldingsSearch` with chips, and the period column labelled "1 sem", "1 mes" or "en el año".
+  - Full suite at 257684c: 5042/5042.
+  - Native review (`5ad6dbb..257684c`), escalated as item 2: APPROVED (`review-1d611036dd9129e5`). The first resilience result was refused at admission; the lineage resumed and re-ran only that slot.
+  - Visual check by a writer, 44 screenshots. Long tickers overran the name and the examples were cut at 390 (125a0ea). The parent's own shots confirmed two review advisories live: "No tenés ONs" and the cash row while filtering.
+  - Advisory fixes, each RED then GREEN:
+    - server (9ac9657): the changes cache key carries the date and empty series are not cached; insights gets a rate limit of 30 per 60 s; filters that filter nothing are rejected;
+    - UI (a6d94bc): a failed insights load gives an honest error instead of a false "no match"; no empty groups and no cash while filtering; the previous sort is restored.
+  - The parent re-shot at 390: the filtered list shows only the matches.
+  - Full suite at a6d94bc: 5071/5071; type-check and lint 0; the RLS proofs for 057, 058+059 and 060 ALL ASSERTIONS PASSED.
+  - Open, accepted:
+    - BCBA period changes are in ARS, not CCL;
+    - at most 60 stock tickers get insights;
+    - two concurrent `loadInsights` runs per search on a cold cache;
+    - a ticker with no bars logs one cache warning per call;
+    - the "Explicar" bubble shows the whole definition (owner decision pending).
+- L22 (2026-12-06, user) After the phase B report the owner wrote: "no banque que este en cada dato, pense que linibas a poner mas en la ficha de ons y acciomes para ayudar al usuario a entender el balance, podwr analizar bien la accion". Then: "banca mabdame decuekta eso, lo unico es que hay datos que se pueden responder sin la ia, la ia mo va para todo, seamos inteligiemtes con esti".
+  - Answers: all four asset-page options (S10–S13); "Explicar" removed everywhere (S5 withdrawn).
+  - Principle for this phase: what Warren can compute deterministically is computed, with fixed explanations and no model call. The model only interprets, and only on request.
+- L23 (2026-12-06) "Explicar" removed (2263d86).
+  - The writer restored ValueSection, KpiCard, DetailedStats and the statistics page to their pre-T6 state. The parent deleted the six explain-only files (`ExplainButton.tsx`, `lib/ai/explain.ts`, three explain tests, `KpiCard.test.tsx`) after confirming no other user.
+  - `askAssistant` and "Preguntar a Warren" stay.
+  - Checks: type-check 0; 118 files / 1680 tests in components, statistics, dashboard, AI and resumen; no trace of "Explicar" remains.
+  - Recon of the asset pages (explorer) is summarised in the T9 design.
+- L24 (2026-12-06) T9a, T9c and T9b done.
+  - T9a (641ac71), RED then GREEN: `healthAnswer` and the "¿Está sana?" card with a "¿Qué mira?" disclosure.
+    - The parent's fix (f413c0d) detects banks and insurers by Yahoo industry (`^(banks|insurance(?!\s*brokers))`). With no industry, the sector decides. All four indicators are skipped for them, cash flow included, so Visa or an asset manager reads like any company.
+  - T9c (39ff231): `get_fundamentals` and `get_on_details`, the ON page context, two eval cases.
+    - Review of `8739a04..39ff231`, escalated as item 2: APPROVED (`review-eab02c2a96eb3c7b`).
+    - Advisories fixed by the parent (5404d18), RED then GREEN: the ON schedule falls back to the first payment after the data date when `nextPayDate` doesn't match; the issuer is clipped; "tanta caja como deuda" at zero; docstring.
+  - T9b, by a writer, 4 commits (08d786e..ed6df32): migration 061 with its RLS proof, `generateAssetAnalysis` (data block = `compactFundamentals` + 3 annual years + the user's position), GET and POST `/api/ai/asset-analysis`, and `AnalysisCard`.
+    - Review of `5404d18..ed6df32`, item 2: APPROVED (`review-697e78baee70519a`). The CRITICAL R4-1 (POST returned the raw row) was refuted, because the code returns `shown(stored)`.
+    - Visual check by a writer (ebb1c41): the three answer cards as one row at ≥1440, a visible "¿Qué mira?" chevron, idle and error rows without `justify-between`, a pulsing "Analizando…".
+    - Advisory fixes (6b5fe78..516a32d), RED then GREEN:
+      - 061 bounds ticker 1–40 and provider and model 1–100 (edited in place: 061 has never been applied);
+      - POST links the request's abort to the generation;
+      - GET reads a stored analysis even when the rate limiter is down;
+      - the card is keyed by ticker;
+      - the Resumen tests stub `fetch`.
+    - Review of `ed6df32..516a32d`, item 2: APPROVED (`review-41e2929584b96e25`).
+  - Full suite at 516a32d: 5137/5137; type-check, lint and the scripts type-check 0; RLS proofs 057, 058+059, 060 and 061 ALL ASSERTIONS PASSED.
+  - Open, accepted:
+    - a client that leaves mid-generation discards the work (by design);
+    - GET is not throttled while the rate limiter is down (reads only).
+
+- L25 (2026-12-06, user) The owner applied migrations 058, 059, 060 and 061 in the Supabase SQL Editor: "ya ñas corri".
+  - The agent had first offered to run them with `psql` and `~/.pgpass`. The owner has only the anon and service keys, which go through PostgREST and cannot run DDL. The repo has no `exec_sql` function.
+  - So the parent wrote all four, in order, with a read-only verification query, into `~/warren-migraciones-058-061.sql` (outside the repo) for one paste.
+  - From now on 058–061 are frozen: any change goes in a new migration (062+).
+  - The verification output was not shared.
+- L26 (2026-12-06) The stop hook's STATUS issued START for `39ff231..7c2d6e9` (T9b, its fixes and docs; 16 files, 1645 lines, risk high because of the RLS proof's shell script).
+  - START returned a consent envelope (`consent/v3`). The parent relayed both choices verbatim and the owner chose "Review this change".
+  - Run with four lenses: APPROVED (`review-24e4057782815d97`).
+  - Advisories to fix after T9d, because they touch the same files:
+    - R3-001 / R2: the history currency is hardcoded as USD; check the statements' currency.
+    - R3-002: the position lookup fails for an exchange-prefixed ticker.
+    - R3-003: truncation can split a surrogate pair.
+    - R2: one error constant instead of three.
+    - R4-003: log a history fetch failure.
+    - R3-005: a test where every ON flow falls before the data date.
+- L27 (2026-12-07) T9d done, together with the L26 fixes.
+  - The first writer was cancelled when the session shut down, with no changes. It was relaunched with the L26 fixes first (36aefeb), then T9d:
+    - the issuer map `src/lib/on-issuers.ts` (1f6c09f);
+    - the ON analysis in the lib, route and tools (3a285fc);
+    - the card taking its words as props (8f5671b);
+    - the "Emisor" card (e6fc65a);
+    - "Analizar con IA" on the ON page (d628746).
+  - Statements are converted to USD at each period end, so the history's USD label is correct; the instruction now says so.
+  - The issuer spellings are assumptions, not checked against the production catalog. The owner was asked to check them.
+  - Native review of `31c6ed4..d628746`, item 2: APPROVED (`review-cece03efb85b1313`). Its advisory (exact ticker first) was fixed by the parent, RED then GREEN (1201bcc).
+  - Review of `7c2d6e9..1201bcc`, item 2: APPROVED (`review-490a46f863532fc6`).
+    - Its R3-001 showed that matching a bare ticker to a prefixed one was wrong in Warren: `BCBA:GGAL` is the BYMA local share and a bare `GGAL` is the US ADR, with a different ratio. So L26's R3-002 was reverted to an exact, case-insensitive match.
+    - Also fixed: `loadOn` picks the requested ISIN, and the ON price unit follows the ON's `currency`.
+    - All three were fixed by a writer, RED then GREEN (fdb7bf9).
+  - Visual check by a writer: 40+ screenshots at 1440, 1100, 1024, 820 and 390, light and dark. Between 820 and 1080 the two cards were too narrow (the sidebar takes 264 px), so they go two-column from 1081 px (f886add).
+
+- L28 (2026-12-07, user) Live eval on `feat/ai-experience` with the owner's OpenCode Go key: 26/26 (100%) in every category. This confirms that OpenCode Go accepts `stream_options.include_usage` and the cost fields.
+  - PR #76 was squash-merged to master as 2ab7575 and deployed alone (run 47913992706).
+  - PR #77 is rebased onto master after #76's deploy, then merged as its own deploy.

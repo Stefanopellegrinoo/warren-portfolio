@@ -1,6 +1,9 @@
-import { describe, it, expect } from 'vitest'
+import { describe, it, expect, afterEach, vi } from 'vitest'
 import { renderToStaticMarkup } from 'react-dom/server'
+import { createRoot } from 'react-dom/client'
+import { act } from 'react-dom/test-utils'
 import AssetHeader from '../AssetHeader'
+import { clearAssistantQuestion, pendingAssistantQuestion } from '@/components/assistant/open-state'
 import type { AssetPage } from '@/lib/fundamentals/service'
 
 // odd/tasks/asset-page.md S1 (T5b): the day change under the price, as in the mockup. Invented numbers.
@@ -88,5 +91,36 @@ describe('AssetHeader: a coin (T10)', () => {
     expect(el.querySelector('h1 + span')?.textContent).toBe('Cripto')
     expect(el.querySelector('a')!.getAttribute('href')).toBe('/trading?symbol=BTCUSDT')
     expect(el.textContent!.replace(/[\u00a0\u202f]/g, ' ')).toContain('US$ 77.319,46')
+  })
+})
+
+// odd/tasks/ai-experience.md T6 (S3): "Preguntar a Warren" sits in the right column, next to "Ver gráfico".
+describe('AssetHeader: ask the assistant', () => {
+  afterEach(() => { document.body.innerHTML = ''; clearAssistantQuestion(); vi.unstubAllGlobals() })
+
+  async function mount(over: Partial<AssetPage> = {}) {
+    const el = document.createElement('div')
+    document.body.appendChild(el)
+    ;(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true
+    await act(async () => { createRoot(el).render(<AssetHeader page={{ ...PAGE, ...over }} />) })
+    return el
+  }
+
+  it('is a button in the price column with the chart link, and asks how the ticker is doing in the portfolio', async () => {
+    vi.stubGlobal('localStorage', { getItem: () => null, setItem: () => {}, removeItem: () => {} })
+    const el = await mount({ ticker: 'BCBA:GGAL' })
+    const ask = [...el.querySelectorAll('button')].find(b => b.textContent === 'Preguntar a Warren')!
+    expect(ask).toBeTruthy()
+    const column = el.querySelector('a[href^="/trading"]')!.parentElement!.parentElement!
+    expect(column.contains(ask)).toBe(true)
+    await act(async () => { ask.click() })
+    expect(pendingAssistantQuestion()).toBe('¿Cómo viene GGAL en mi cartera?')
+  })
+
+  it('keeps the chart link as it was', async () => {
+    const el = await mount()
+    const link = el.querySelector('a[href^="/trading"]')!
+    expect(link.getAttribute('href')).toBe('/trading?symbol=MELI')
+    expect(link.textContent).toBe('Ver gráfico')
   })
 })

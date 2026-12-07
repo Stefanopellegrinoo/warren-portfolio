@@ -1,19 +1,22 @@
 'use client'
 
-import { useState, useEffect, useCallback } from 'react'
+import { useState, useEffect, useCallback, useRef } from 'react'
 import AddTransactionModal from '@/components/ui/AddTransactionModal'
 import ImportModal from '@/components/ui/ImportModal'
 import UnpricedNotice from '@/components/ui/UnpricedNotice'
 import SummaryHeader from '@/components/resumen/SummaryHeader'
 import ValueSection from '@/components/resumen/ValueSection'
+import DailySummaryCard from '@/components/resumen/DailySummaryCard'
 import HoldingsList from '@/components/resumen/HoldingsList'
 import HoldingsTable from '@/components/resumen/HoldingsTable'
+import HoldingsSearch, { type AppliedFilter } from '@/components/resumen/HoldingsSearch'
 import DistributionList from '@/components/resumen/DistributionList'
 import MovementsList from '@/components/resumen/MovementsList'
 import AdjustCashDialog from '@/components/resumen/AdjustCashDialog'
 import ValueChart from '@/components/resumen/ValueChart'
 import { SectionHead } from '@/components/resumen/ui'
 import { buildHoldings, distribution, DEFAULT_SORT, type Sort } from '@/lib/resumen/holdings'
+import { applyHoldingsFilter, periodChange, PERIOD_LABEL } from '@/lib/resumen/holdings-filter'
 import { DEFAULT_CURRENCY, headline, readCurrency, saveCurrency, viewsOf } from '@/lib/resumen/currency'
 import type { Currency, CurrencyViews } from '@/lib/multicurrency'
 import type { Position, ONPosition, PortfolioSummary } from '@/types'
@@ -72,6 +75,9 @@ export default function DashboardPage() {
   const [asTable, setAsTable] = useState(false)
   // One order for both views, so switching to all columns keeps it.
   const [sort, setSort] = useState<Sort>(DEFAULT_SORT)
+  // The natural-language search (S6): lives until "Limpiar" or the page closes, never saved.
+  const [applied, setApplied] = useState<AppliedFilter | null>(null)
+  const sortBeforeFilter = useRef<Sort | null>(null)
   const [currency, setCurrency] = useState<Currency>(DEFAULT_CURRENCY)
   const [movementsKey, setMovementsKey] = useState(0)
   const [marketOpen, setMarketOpen] = useState(isMarketOpen())
@@ -148,6 +154,26 @@ export default function DashboardPage() {
         total: views ? views.totals.value[currency] : summary.total_market_value, views, currency,
       })
     : []
+  // The filter's period replaces the day change in both views, so the columns and the sort read the same figure.
+  const period = applied?.filter.period ?? 'day'
+  const filtered = applied ? applyHoldingsFilter(rows, applied.filter, applied.insights) : rows
+  const shownRows = applied && period !== 'day' ? filtered.map(r => ({ ...r, dayChangePct: periodChange(r, period, applied.insights) })) : filtered
+  const changeLabel = period !== 'day' ? PERIOD_LABEL[period] : undefined
+  const noMatch = !!applied && filtered.length === 0
+
+  function filterRows(next: AppliedFilter | null) {
+    setApplied(next)
+    // A filter that sorts starts with that order (the column buttons still change it afterwards) and is undone with the
+    // filter: the sort from before the first sorting filter comes back when one ends or a later one has no sort.
+    const by = next?.filter.sort
+    if (by) {
+      if (!sortBeforeFilter.current) sortBeforeFilter.current = sort
+      setSort({ key: ({ value: 'value', weight: 'weightPct', change: 'dayChangePct', pnlPct: 'pnlPct' } as const)[by.key], dir: by.dir })
+    } else if (sortBeforeFilter.current) {
+      setSort(sortBeforeFilter.current)
+      sortBeforeFilter.current = null
+    }
+  }
   const total = summary ? (views ? views.totals.value[currency] : summary.total_market_value) : 0
   const cash = summary ? (views ? views.totals.cash[currency] : summary.cash.balance) : 0
   const isEmpty = !!summary && rows.length === 0 && summary.cash.balance === 0
@@ -191,6 +217,9 @@ export default function DashboardPage() {
         <div className="grid gap-8">
           {figures && <ValueSection figures={figures} />}
 
+          {/* The assistant's summary of today (S4): asks once per page load, hidden when there is nothing to say. */}
+          {figures && <DailySummaryCard />}
+
           {/* Phone: every holding, then the rest.
               Wide screens: holdings take the main column and the rest sits beside them. */}
           <div className={`resumen-grid grid items-start gap-x-10 gap-y-10 ${asTable ? 'is-table' : ''}`}>
@@ -205,12 +234,17 @@ export default function DashboardPage() {
                   </button>
                 }
               />
+              {summary && rows.length > 0 && <HoldingsSearch onChange={filterRows} matchCount={applied ? filtered.length : undefined} />}
               {!summary
                 ? <div className="pt-3"><Skeleton /></div>
+                : noMatch
+                ? null
                 : asTable
-                ? <div className="pt-3"><HoldingsTable rows={rows} sort={sort} onSort={setSort} onSell={sell} /></div>
+                ? <div className="pt-3"><HoldingsTable rows={shownRows} sort={sort} onSort={setSort} onSell={sell} changeLabel={changeLabel} /></div>
                 : <HoldingsList
-                    rows={rows}
+                    rows={shownRows}
+                    changeLabel={changeLabel}
+                    filtered={!!applied}
                     cash={cash}
                     cashWeightPct={total > 0 ? (cash / total) * 100 : 0}
                     cashNote={views && currency !== 'MEP' ? 'Se registra en dólar MEP' : undefined}

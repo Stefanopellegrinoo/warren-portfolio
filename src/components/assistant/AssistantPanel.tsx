@@ -12,10 +12,10 @@ import { cn } from '@/lib/utils'
 import { useChartStore } from '@/lib/store/chart-store'
 import AlertProposalCard, { type Proposal } from './AlertProposalCard'
 import { AdviceNote, Mark, Notice, Sources, ToolSteps, type Step } from './AssistantParts'
-import { setAssistantBusy } from './open-state'
+import { clearAssistantQuestion, setAssistantBusy, useAssistantQuestion } from './open-state'
 import RichText from './RichText'
 import { createSseParser } from './sse'
-import { assetTicker, pageLabel, suggestionsFor } from './suggestions'
+import { assetTicker, onIsin, pageLabel, suggestionsFor } from './suggestions'
 
 // odd/tasks/ai-assistant.md S3, S5, S6 and odd/tasks/ai-experience.md T2c: the assistant beside every page of the shell.
 // 1200 px and up it is a column of the shell grid that pushes the page; under that a sheet with a scrim (a side sheet from
@@ -59,12 +59,14 @@ const TOOL_STATUS: Record<string, string> = {
   get_closed_trades: 'Revisando tus operaciones cerradas…',
   get_price_alerts: 'Revisando tus alertas…',
   propose_price_alert: 'Armando una alerta…',
+  get_fundamentals: 'Leyendo el balance…',
+  get_on_details: 'Leyendo la ON…',
 }
 const toolStatus = (name: string) => TOOL_STATUS[name] ?? 'Consultando tus datos…'
 
-/** What the page tells the model: the path, the asset page's ticker and (on Gráficos) the chart's symbol. */
+/** What the page tells the model: the path, the asset page's ticker (an ON page's ISIN) and (on Gráficos) the chart's symbol. */
 function contextOf(pathname: string, chartSymbol: string) {
-  const ticker = assetTicker(pathname)
+  const ticker = assetTicker(pathname) ?? onIsin(pathname)
   return {
     path: pathname,
     ...(ticker && { ticker }),
@@ -211,8 +213,8 @@ export default function AssistantPanel({ open, onClose, pathname }: { open: bool
     if (id === chatId) reset(); else setNotice(null)
   }
 
-  /** `override`: a suggestion's text or a retried question; the box keeps whatever the user was typing. */
-  const send = async (override?: string) => {
+  /** `override`: a suggestion's text or a retried question; the box keeps whatever the user was typing. `fresh`: a new chat, whatever this one is. */
+  const send = async (override?: string, fresh = false) => {
     const message = (override ?? text).trim()
     if (!message || message.length > MAX_CHARS || sending) return
     const userId = nextId()
@@ -229,7 +231,7 @@ export default function AssistantPanel({ open, onClose, pathname }: { open: bool
       const res = await fetch('/api/ai/chat', {
         method: 'POST',
         headers: { 'content-type': 'application/json' },
-        body: JSON.stringify({ ...(chatId && { chatId }), message, context: contextOf(pathname, chartSymbol) }),
+        body: JSON.stringify({ ...(chatId && !fresh && { chatId }), message, context: contextOf(pathname, chartSymbol) }),
         signal: controller.signal,
       })
       if (!res.ok) {
@@ -285,6 +287,17 @@ export default function AssistantPanel({ open, onClose, pathname }: { open: bool
       loadChats()
     }
   }
+
+  // A question from "Preguntar a Warren" or "Preguntar más" (open-state.ts): sent in a new chat once the panel is ready. While it
+  // loads it waits; while an answer streams it waits too and never aborts it; without a working assistant it is dropped.
+  const asked = useAssistantQuestion()
+  useEffect(() => {
+    if (asked === null || phase === 'loading' || sending) return
+    clearAssistantQuestion()
+    if (phase !== 'ready') return
+    reset()
+    send(asked, true)
+  }, [asked, phase, sending])
 
   /** Asks the same question again, in place of the failed attempt. */
   const retry = (botId: string) => {

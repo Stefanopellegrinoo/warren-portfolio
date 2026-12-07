@@ -1,12 +1,13 @@
 'use client'
 
 import { useId } from 'react'
-import { ChevronRight } from 'lucide-react'
+import { ChevronDown, ChevronRight } from 'lucide-react'
 import type { AssetPage, AssetProfile } from '@/lib/fundamentals/service'
 import { METRICS, type MetricId } from '@/lib/fundamentals/catalog'
 import { formatMetric, periodLabel } from '@/lib/fundamentals/explain'
-import { businessAnswer, countryName, priceAnswer, sectorName, spoken, type Answer, type Tone } from '@/lib/fundamentals/summary'
+import { businessAnswer, countryName, healthAnswer, priceAnswer, sectorName, spoken, type Answer, type Tone } from '@/lib/fundamentals/summary'
 import { tag, type TagTone } from '@/components/ons/ui'
+import { AnalysisCard } from './AnalysisCard'
 import { argentinaDate, cn, formatNumber } from '@/lib/utils'
 
 // min-w-0: a grid item never widens the page past its column; wide content (the results table) scrolls inside.
@@ -27,11 +28,19 @@ export function Card({ title, children, className }: { title: string; children: 
   )
 }
 
-/** One question: a pill that names a fact, the sentence, and the Números rows it reads. */
-function AnswerCard({ question, answer, page, onOpen }: { question: string; answer: Answer; page: AssetPage; onOpen: (id: MetricId) => void }) {
+/** What "¿Está sana?" looks at, each indicator with what it measures and where it turns (the thresholds of summary.ts). */
+const HEALTH_READS = [
+  ['Deuda / patrimonio', 'cuánto debe por cada dólar de los dueños. Hasta 1, bien; de 1 a 2, ojo; más de 2, mal.'],
+  ['Liquidez corriente', 'si lo que tiene a menos de un año alcanza para lo que debe a menos de un año. Desde 1,5, bien; de 1 a 1,5, ojo; menos de 1, mal.'],
+  ['Flujo de caja libre', 'la caja que le queda después de invertir, en los últimos 12 meses. Positivo, bien; cero o negativo, mal.'],
+  ['Deuda neta / EBITDA', 'cuántos años de ganancia operativa necesitaría para pagar su deuda, descontando la caja. Hasta 2, bien; de 2 a 4, ojo; más de 4, mal. Solo si tenemos ambos datos.'],
+] as const
+
+/** One question: a pill that names a fact, the sentence, the Números rows it reads and, when given, what it looks at. */
+function AnswerCard({ question, answer, page, onOpen, reads, className }: { question: string; answer: Answer; page: AssetPage; onOpen: (id: MetricId) => void; reads?: readonly (readonly [string, string])[]; className?: string }) {
   const id = useId()
   return (
-    <section aria-labelledby={id} className={CARD}>
+    <section aria-labelledby={id} className={cn(CARD, className)}>
       <h3 id={id} className="text-[15px] font-semibold text-ink-2">{question}</h3>
       {answer.tone && (
         <p className="mt-3">
@@ -58,6 +67,20 @@ function AnswerCard({ question, answer, page, onOpen }: { question: string; answ
             )
           })}
         </ul>
+      )}
+      {reads && (
+        <details className="group mt-3 border-t border-line text-[15px]">
+          {/* The ring hugs the label and its chevron; the chevron says it opens. */}
+          <summary className="-mx-1.5 flex min-h-11 w-fit cursor-pointer list-none items-center gap-1 rounded-md px-1.5 text-ink-2 hover:text-ink [&::-webkit-details-marker]:hidden">
+            ¿Qué mira?
+            <ChevronDown className="h-4 w-4 flex-none transition-transform group-open:rotate-180" strokeWidth={1.5} aria-hidden="true" />
+          </summary>
+          <ul className="space-y-2 pb-1">
+            {reads.map(([name, what]) => (
+              <li key={name}><span className="font-medium">{name}:</span> <span className="text-ink-2">{what}</span></li>
+            ))}
+          </ul>
+        </details>
       )}
     </section>
   )
@@ -179,7 +202,7 @@ function Results({ p }: { p: AssetProfile }) {
 }
 
 /**
- * The "Resumen" tab (odd/tasks/asset-page.md T9, S11): the two first-ten-seconds answers from the
+ * The "Resumen" tab (odd/tasks/asset-page.md T9, S11): the three first-ten-seconds answers from the
  * page's own numbers, each linking to its Números rows, then the 52-week range, the analysts'
  * target, the earnings and who the company is. Facts, never advice.
  */
@@ -199,8 +222,12 @@ export function ResumenTab({ page, onOpen }: { page: AssetPage; onOpen: (id: Met
 
   return (
     <div className="grid gap-4 lg:grid-cols-2 lg:items-start">
-      <AnswerCard question="¿Le va bien como empresa?" answer={businessAnswer(page)} page={page} onOpen={onOpen} />
-      <AnswerCard question="¿Está cara?" answer={priceAnswer(page)} page={page} onOpen={onOpen} />
+      {/* The three questions are one group: a row of three at 1440, two and a full-width third below that, stacked on a phone. */}
+      <div className="grid gap-4 lg:col-span-2 lg:grid-cols-2 min-[1440px]:grid-cols-3">
+        <AnswerCard question="¿Le va bien como empresa?" answer={businessAnswer(page)} page={page} onOpen={onOpen} />
+        <AnswerCard question="¿Está cara?" answer={priceAnswer(page)} page={page} onOpen={onOpen} />
+        <AnswerCard question="¿Está sana?" answer={healthAnswer(page)} page={page} onOpen={onOpen} reads={HEALTH_READS} className="lg:col-span-2 min-[1440px]:col-span-1" />
+      </div>
       {p ? (
         <>
           <Card title="Últimas 52 semanas"><Range page={page} p={p} same={same} /></Card>
@@ -213,6 +240,9 @@ export function ResumenTab({ page, onOpen }: { page: AssetPage; onOpen: (id: Met
         </p>
       )}
       {company.some((r) => r.v) && <Card title="La empresa"><Facts rows={company} /></Card>}
+      {/* On request only (T9b): a company without balances has nothing to analyse. */}
+      {/* key: another ticker remounts the card, so it reads its own analysis and drops what was in flight for the old one. */}
+      {page.metrics && <AnalysisCard key={page.ticker} ticker={page.ticker} className="lg:col-span-2" />}
     </div>
   )
 }

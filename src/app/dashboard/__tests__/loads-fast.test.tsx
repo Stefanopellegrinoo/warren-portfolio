@@ -59,7 +59,9 @@ describe('Resumen loads fast', () => {
   it('makes on a cold load exactly the requests the layout preloads', async () => {
     const { urls, unmount } = await mount(async () => json(PORTFOLIO))
     await flush()
-    expect([...new Set(urls)].sort()).toEqual([...RESUMEN_FIRST_REQUESTS].sort())
+    // The daily summary card (S4) asks for its own summary once the portfolio is there: not preloaded, because it may
+    // spend the user's quota and is not part of the first paint (daily-summary.test.tsx pins that it asks once).
+    expect([...new Set(urls)].filter(u => u !== '/api/ai/summary').sort()).toEqual([...RESUMEN_FIRST_REQUESTS].sort())
     unmount()
   })
 

@@ -1,5 +1,7 @@
 import Link from 'next/link'
 import { LineChart } from 'lucide-react'
+import AskAssistantButton from '@/components/assistant/AskAssistantButton'
+import { howIsTicker } from '@/components/assistant/suggestions'
 import { priceText } from '@/components/trading/ui'
 import { signTone } from '@/components/ons/ui'
 import { formatNumber, formatPct } from '@/lib/utils'
@@ -35,13 +37,16 @@ export default function AssetHeader({ page }: { page: AssetPage }) {
             {`${formatNumber(dayChange.abs, { decimals: Math.abs(price) < 1 ? 4 : 2, sign: true })} (${formatPct(dayChange.pct)}) hoy`}
           </p>
         )}
-        <Link
-          href={`/trading?symbol=${encodeURIComponent(chart)}`}
-          className="inline-flex min-h-6 items-center gap-1.5 text-sm font-medium text-accent-ink hover:underline hover:underline-offset-2 max-[819px]:min-h-11"
-        >
-          <LineChart className="h-4 w-4" strokeWidth={1.5} aria-hidden="true" />
-          Ver gráfico
-        </Link>
+        <div className="mt-1 flex flex-wrap items-center justify-end gap-x-4 gap-y-2 max-[819px]:justify-start">
+          <AskAssistantButton question={howIsTicker(ticker)} />
+          <Link
+            href={`/trading?symbol=${encodeURIComponent(chart)}`}
+            className="inline-flex min-h-6 items-center gap-1.5 text-sm font-medium text-accent-ink hover:underline hover:underline-offset-2 max-[819px]:min-h-11"
+          >
+            <LineChart className="h-4 w-4" strokeWidth={1.5} aria-hidden="true" />
+            Ver gráfico
+          </Link>
+        </div>
       </div>
     </header>
   )

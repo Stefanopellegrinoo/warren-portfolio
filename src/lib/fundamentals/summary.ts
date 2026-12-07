@@ -123,6 +123,74 @@ export function priceAnswer(page: AssetPage): Answer {
   return { tone, label, text: lead + text, facts: [id] }
 }
 
+/**
+ * Where each health indicator turns: debt / equity ok up to 1, bad above 2; current ratio ok from 1.5, bad
+ * below 1; net debt / EBITDA ok up to 2, bad above 4. Between, "ojo" (warn). Free cash flow is ok above 0.
+ */
+const HEALTH = { debt: { ok: 1, bad: 2 }, current: { ok: 1.5, bad: 1 }, netDebt: { ok: 2, bad: 4 } }
+/** Banks and insurers by Yahoo industry ("Banks—Regional", "Insurance—Life"…, not "Insurance Brokers"); with no industry,
+ *  Yahoo's sector decides. Their debt, liquidity and cash flow do not read like a company's: the card points to ROE. */
+const BANK_OR_INSURER = /^(banks|insurance(?!\s*brokers))/i
+const FINANCIAL = 'Financial Services'
+const isBankOrInsurer = (p: AssetPage['profile']) =>
+  p?.industry ? BANK_OR_INSURER.test(p.industry) : p?.sector === FINANCIAL
+
+type Level = Exclude<Tone, 'neutral'>
+const SEVERITY: Record<Level, number> = { ok: 0, warn: 1, bad: 2 }
+interface Indicator { level: Level; label: string; phrase: string; fact?: MetricId }
+/** ok at or below `ok` (at or above when `higher`), bad past `bad`, warn between. */
+const grade = (x: number, { ok, bad }: { ok: number; bad: number }, higher = false): Level =>
+  higher ? (x >= ok ? 'ok' : x < bad ? 'bad' : 'warn') : x <= ok ? 'ok' : x > bad ? 'bad' : 'warn'
+
+/**
+ * "¿Está sana?": debt / equity, current ratio, free cash flow of the last 12 months and net debt / EBITDA,
+ * from the page's own "hoy" values; an indicator it lacks is left out. Net debt / EBITDA is
+ * (debt − cash) / EBITDA over the per-share rows, whose units cancel, and needs a positive EBITDA. The tone
+ * is the worst indicator's (ok, warn or bad) and the sentence names the worst two. Banks and insurers (by
+ * industry) skip all four indicators, cash flow included: the card says so and points to ROE.
+ */
+export function healthAnswer(page: AssetPage): Answer {
+  const m = page.metrics
+  if (!m) return NO_BOOKS
+  const financial = isBankOrInsurer(page.profile)
+  const found: Indicator[] = []
+  const de = m.debtToEquity.today
+  const cr = m.currentRatio.today
+  const fcf = m.fcfPerShare.today
+  const debt = m.debtPerShare.today
+  const cash = m.cashPerShare.today
+  const ebitda = m.ebitdaPerShare.today
+  if (!financial && de !== null) {
+    const level = grade(de, HEALTH.debt)
+    found.push({ level, label: { ok: 'Poca deuda', warn: 'Bastante deuda', bad: 'Mucha deuda' }[level], phrase: `debe ${n(de)} veces su patrimonio`, fact: 'debtToEquity' })
+  }
+  if (!financial && cr !== null) {
+    const level = grade(cr, HEALTH.current, true)
+    found.push({ level, label: { ok: 'Liquidez holgada', warn: 'Liquidez justa', bad: 'Liquidez corta' }[level], phrase: `cubre ${level === 'bad' ? 'apenas ' : ''}${n(cr)} veces lo que debe a corto plazo`, fact: 'currentRatio' })
+  }
+  if (!financial && fcf !== null) {
+    const level: Level = fcf > 0 ? 'ok' : 'bad'
+    found.push({ level, label: fcf > 0 ? 'Genera caja' : 'No genera caja', phrase: `${fcf > 0 ? '' : 'no '}genera caja libre`, fact: 'fcfPerShare' })
+  }
+  if (!financial && debt !== null && cash !== null && ebitda !== null && ebitda > 0) {
+    const x = (debt - cash) / ebitda
+    const level = grade(x, HEALTH.netDebt)
+    found.push({ level, label: { ok: 'Deuda neta baja', warn: 'Deuda neta media', bad: 'Deuda neta alta' }[level], phrase: x < 0 ? 'tiene más caja que deuda' : x === 0 ? 'tiene tanta caja como deuda' : `su deuda neta equivale a ${n(x)} veces su EBITDA` })
+  }
+
+  const roe = m.roe.today
+  const note = `La deuda, la liquidez y el flujo de caja no se leen igual en bancos y aseguradoras: mirá su ROE${roe === null ? '' : ` (${n(roe)} %)`}.`
+  const facts = [...found.flatMap((i) => (i.fact ? [i.fact] : [])), ...(financial && roe !== null ? ['roe' as const] : [])]
+  if (found.length === 0) return { tone: null, label: null, text: financial ? note : 'Sin datos suficientes.', facts }
+
+  const [worst, next] = [...found].sort((a, b) => SEVERITY[b.level] - SEVERITY[a.level])
+  const tone = worst.level
+  const lead = { ok: 'Sí', warn: 'Más o menos', bad: 'No' }[tone]
+  const and = next && next.level === 'ok' && tone !== 'ok' ? ', pero' : ' y'
+  const text = `${lead}: ${worst.phrase}${next ? `${and} ${next.phrase}` : ''}.`
+  return { tone, label: worst.label, text: financial ? `${text} ${note}` : text, facts }
+}
+
 /** Yahoo's eleven sectors. */
 const SECTORS: Record<string, string> = {
   Technology: 'Tecnología', 'Consumer Cyclical': 'Consumo discrecional', 'Consumer Defensive': 'Consumo básico',

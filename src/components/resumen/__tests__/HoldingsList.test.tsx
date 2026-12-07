@@ -24,6 +24,12 @@ describe('HoldingsList', () => {
     expect(cedears).not.toContain('>DUK<')
   })
 
+  it('a BCBA: ticker keeps its text and may wrap after the colon, so it never runs into the name', () => {
+    const local = renderToStaticMarkup(<HoldingsList rows={[row({ ticker: 'BCBA:GGAL', name: 'Grupo Financiero Galicia' })]} cash={0} cashWeightPct={0} onAdjustCash={noop} sort={DEFAULT_SORT} onSort={noop} />)
+    expect(local).toContain('BCBA:<wbr/>GGAL')
+    expect(local.replace(/<[^>]+>/g, '')).toContain('BCBA:GGAL')
+  })
+
   it('omits a type group the portfolio does not hold', () => {
     const onlyStocks = renderToStaticMarkup(<HoldingsList rows={[row({})]} cash={0} cashWeightPct={0} onAdjustCash={noop} sort={DEFAULT_SORT} onSort={noop} />)
     expect(onlyStocks).not.toContain('>CEDEARs')
@@ -149,5 +155,77 @@ describe('HoldingsTable', () => {
   it('offers selling ONs too, as the old ON table did', () => {
     const on = renderToStaticMarkup(<HoldingsTable rows={[row({ ticker: 'YMCJO', kind: 'on', href: '/ons/mi-cartera' })]} onSell={noop} sort={DEFAULT_SORT} onSort={noop} />)
     expect(on).toContain('aria-label="Vender YMCJO"')
+  })
+})
+
+// odd/tasks/ai-experience.md S6, T8c: a filter on another period names it where "Hoy" was; without it nothing changes.
+describe('HoldingsList and HoldingsTable change label', () => {
+  const list = (label?: string, rs = rows) => renderToStaticMarkup(<HoldingsList rows={rs} cash={0} cashWeightPct={0} onAdjustCash={noop} sort={DEFAULT_SORT} onSort={noop} changeLabel={label} />)
+  const table = (label?: string, rs = rows) => renderToStaticMarkup(<HoldingsTable rows={rs} onSell={noop} sort={DEFAULT_SORT} onSort={noop} changeLabel={label} />)
+
+  it('list: the sort button and each chip say the period instead of today', () => {
+    const html = list('1 mes')
+    expect(html).toMatch(/<button[^>]*>1 mes/)
+    expect(html).not.toMatch(/<button[^>]*>Hoy/)
+    expect(html).toMatch(/−0,5 %\s*<span class="font-normal cq-wide:sr-only"> 1 mes<\/span>/)
+    expect(html).not.toContain(' hoy<')
+  })
+
+  it('table: the column head says the period', () => {
+    const html = table('en el año')
+    expect(html).toContain('>en el año<')
+    expect(html).not.toContain('>Hoy<')
+  })
+
+  it('an unknown change reads "Sin dato" under a period, "Sin precio" by default', () => {
+    expect(list('1 sem')).toContain('>Sin dato<')
+    expect(list('1 sem')).not.toContain('>Sin precio<')
+    expect(table('1 sem')).toContain('Sin dato')
+    expect(table()).toContain('Sin precio')
+  })
+
+  it('without the prop the markup is the default one', () => {
+    expect(list()).toBe(list(undefined))
+    expect(list()).toContain('−0,5 %<span class="sr-only"> hoy</span>')
+    expect(table()).toContain('>Hoy<')
+  })
+})
+
+describe('HoldingsList and HoldingsTable while a filter is active', () => {
+  const only = [row({ ticker: 'AAL', kind: 'cedear' })]
+  const text = (h: string) => h.replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ')
+  const list = (filtered?: boolean) => renderToStaticMarkup(<HoldingsList rows={only} cash={100} cashWeightPct={5} onAdjustCash={noop} sort={DEFAULT_SORT} onSort={noop} filtered={filtered} />)
+
+  it('shows only the groups with matching rows: no empty ONs invitation and no cash group', () => {
+    const t = text(list(true))
+    expect(t).toContain('CEDEARs 1')
+    expect(t).not.toContain('No tenés ONs.')
+    expect(t).not.toContain('Explorar ONs')
+    expect(t).not.toContain('Obligaciones negociables')
+    expect(t).not.toContain('Caja')
+    expect(t).not.toContain('Ajustar saldo')
+  })
+
+  it('a matching ON still shows its group while filtering', () => {
+    const t = text(renderToStaticMarkup(<HoldingsList rows={[row({ ticker: 'YMCJO', kind: 'on', name: null, quantityLabel: 'VN 1.500', href: '/ons/mi-cartera' })]} cash={100} cashWeightPct={5} onAdjustCash={noop} sort={DEFAULT_SORT} onSort={noop} filtered />))
+    expect(t).toContain('Obligaciones negociables 1')
+    expect(t).not.toContain('Caja')
+  })
+
+  it('without a filter the list keeps the ONs invitation and the cash group', () => {
+    for (const markup of [list(), list(false)]) {
+      const t = text(markup)
+      expect(t).toContain('No tenés ONs.')
+      expect(t).toContain('Caja')
+      expect(t).toContain('Ajustar saldo')
+    }
+  })
+
+  it('the table lists only the rows it gets, with no cash row', () => {
+    const t = text(renderToStaticMarkup(<HoldingsTable rows={only} onSell={noop} sort={DEFAULT_SORT} onSort={noop} />))
+    expect(t).toContain('AAL')
+    expect(t).not.toContain('Caja')
+    expect(t).not.toContain('Dólares disponibles')
+    expect(t).not.toContain('Obligaciones negociables')
   })
 })
