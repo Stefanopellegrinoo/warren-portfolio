@@ -10,6 +10,7 @@ import { getAssetPage, type AssetPage } from '@/lib/fundamentals/service'
 import { businessAnswer, healthAnswer, priceAnswer, sectorName } from '@/lib/fundamentals/summary'
 import { peersMedian } from '@/lib/fundamentals/metrics'
 import { loadOnAnalyses } from '@/lib/on-catalog'
+import type { OnAnalysis } from '@/lib/on-analytics'
 import { ALERT_LINES, ALERT_OPERATORS, ALERT_TIMEFRAMES, parseAlertCreate } from '@/lib/chart/alert-condition'
 import type { ToolContext, ToolDef } from './types'
 
@@ -284,12 +285,8 @@ export function compactFundamentals(page: AssetPage) {
 
 const getFundamentals = async (raw: string) => compactFundamentals(await getAssetPage(raw))
 
-/** One ON from the catalog, by ISIN (scoped read) or by ticker (the whole catalog, the same read as the ON list). */
-async function getOnDetails({ supabase }: ToolContext, id: string) {
-  const { analyses } = await loadOnAnalyses(supabase, ISIN.test(id) ? { isin: id } : {})
-  const found = analyses.find(a => a.row.isin === id || [a.row.tickerO, a.row.tickerD].includes(id))
-  if (!found) return ON_NOT_FOUND
-  const { row, detail } = found
+/** One ON as the ON page shows it, computed by Warren: what get_on_details returns and what the ON analysis is built on. */
+export function compactOn({ row, detail }: OnAnalysis) {
   // The schedule from the first payment on or after the data's date: flows already paid are not "next". Not an exact
   // match on nextPayDate, which is null without a price and may be formatted apart from the schedule.
   // Both dates are ISO strings (YYYY-MM-DD), so comparing them as text is comparing days. With every flow before the data
@@ -313,8 +310,15 @@ async function getOnDetails({ supabase }: ToolContext, id: string) {
     schedule: from < 0 ? [] : detail.schedule.slice(from, from + SCHEDULE_ROWS).map(s => ({
       date: s.date, pay_date: s.payDate, coupon_pct: round(s.couponPct), amort_pct: round(s.amortPct), residual_before_pct: round(s.residualBeforePct),
     })),
-    as_of: found.detail.asOf,
+    as_of: detail.asOf,
   }
+}
+
+/** One ON from the catalog, by ISIN (scoped read) or by ticker (the whole catalog, the same read as the ON list). */
+async function getOnDetails({ supabase }: ToolContext, id: string) {
+  const { analyses } = await loadOnAnalyses(supabase, ISIN.test(id) ? { isin: id } : {})
+  const found = analyses.find(a => a.row.isin === id || [a.row.tickerO, a.row.tickerD].includes(id))
+  return found ? compactOn(found) : ON_NOT_FOUND
 }
 
 /** Runs one tool; never throws. The result is JSON-serializable. */
