@@ -61,6 +61,9 @@ const TOOL_STATUS: Record<string, string> = {
   propose_price_alert: 'Armando una alerta…',
   get_fundamentals: 'Leyendo el balance…',
   get_on_details: 'Leyendo la ON…',
+  get_performance: 'Revisando tu rendimiento…',
+  get_ar_context: 'Leyendo el contexto argentino…',
+  get_news: 'Leyendo las noticias…',
 }
 const toolStatus = (name: string) => TOOL_STATUS[name] ?? 'Consultando tus datos…'
 

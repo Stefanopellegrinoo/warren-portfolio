@@ -341,6 +341,9 @@ describe('AssistantPanel: context', () => {
   it.each([
     ['get_fundamentals', 'Leyendo el balance…'],
     ['get_on_details', 'Leyendo la ON…'],
+    ['get_performance', 'Revisando tu rendimiento…'],
+    ['get_ar_context', 'Leyendo el contexto argentino…'],
+    ['get_news', 'Leyendo las noticias…'],
   ])('says what %s is doing: "%s"', async (name, status) => {
     const live = liveStream()
     const { el, send } = await mount(ready((url) => url === '/api/ai/chat' ? live.response : json({})))
