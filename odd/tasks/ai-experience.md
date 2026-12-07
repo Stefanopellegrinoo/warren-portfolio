@@ -680,3 +680,6 @@ Order: T9a and T9c run in parallel (disjoint surfaces), then T9b, then T9d. Ever
     - All three were fixed by a writer, RED then GREEN (fdb7bf9).
   - Visual check by a writer: 40+ screenshots at 1440, 1100, 1024, 820 and 390, light and dark. Between 820 and 1080 the two cards were too narrow (the sidebar takes 264 px), so they go two-column from 1081 px (f886add).
 
+- L28 (2026-12-07, user) Live eval on `feat/ai-experience` with the owner's OpenCode Go key: 26/26 (100%) in every category. This confirms that OpenCode Go accepts `stream_options.include_usage` and the cost fields.
+  - PR #76 was squash-merged to master as 2ab7575 and deployed alone (run 47913992706).
+  - PR #77 is rebased onto master after #76's deploy, then merged as its own deploy.
