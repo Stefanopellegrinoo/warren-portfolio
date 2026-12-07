@@ -476,6 +476,29 @@ describe('get_news', () => {
     spy.mockRestore()
   })
 
+  it('is a read failure, never an empty list, when one source failed and the other returned nothing', async () => {
+    const spy = vi.spyOn(console, 'error').mockImplementation(() => {})
+    for (const sources of [{ es: 'error', en: 'ok' }, { es: 'ok', en: 'error' }]) {
+      h.getAssetNews.mockResolvedValue(news([], sources))
+      expect(await executeTool('get_news', { ticker: 'GGAL' }, idle())).toEqual({ error: 'No pude leer ese dato.' })
+    }
+    h.getAssetNews.mockResolvedValue(news([item('Sí', '2026-12-01T00:00:00.000Z')], { es: 'error', en: 'ok' }))
+    expect(((await executeTool('get_news', { ticker: 'GGAL' }, idle())) as any).news).toHaveLength(1)
+    spy.mockRestore()
+  })
+
+  it('sorts by the parsed date, newest first, drops an item whose date does not parse and gives published_at as ISO', async () => {
+    h.getAssetNews.mockResolvedValue(news([
+      item('A', 'Tue, 15 Dec 2026 10:00:00 GMT'), item('B', '2026-12-16T09:00:00.000Z'), item('C', '2026-12-14T09:00:00+02:00'), item('D', 'ayer'),
+    ]))
+    const { news: out }: any = await executeTool('get_news', { ticker: 'GGAL' }, idle())
+    expect(out).toEqual([
+      { title: 'B', source: 'Ámbito', published_at: '2026-12-16T09:00:00.000Z' },
+      { title: 'A', source: 'Ámbito', published_at: '2026-12-15T10:00:00.000Z' },
+      { title: 'C', source: 'Ámbito', published_at: '2026-12-14T07:00:00.000Z' },
+    ])
+  })
+
   it('rejects a missing ticker and answers a generic error for an unknown asset', async () => {
     expect(await executeTool('get_news', {}, idle())).toEqual({ error: 'Entrada inválida en "ticker".' })
     const spy = vi.spyOn(console, 'error').mockImplementation(() => {})

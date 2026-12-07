@@ -19,8 +19,12 @@ vi.mock('@/lib/cache', () => ({
 }))
 vi.mock('@/lib/redis', () => ({
   getCachedRoute: async (key: string) => (store.has(key) ? JSON.parse(store.get(key)!) : null),
-  cacheRoute: async (key: string, value: unknown, ttl: number) => { store.set(key, JSON.stringify(value)); ttls.set(key, ttl) },
+  cacheRoute: async (key: string, value: unknown, ttl: number) => {
+    if (lastWriteFails && key.endsWith(':last')) throw new Error('redis down')
+    store.set(key, JSON.stringify(value)); ttls.set(key, ttl)
+  },
 }))
+let lastWriteFails = false
 const mockDollar = vi.fn()
 vi.mock('@/lib/currency', () => ({ getHistoricalDollar: (...a: unknown[]) => mockDollar(...a) }))
 
@@ -74,6 +78,7 @@ beforeEach(() => {
   ttls.clear()
   calls.length = 0
   failing = new Set()
+  lastWriteFails = false
   bodies = BODIES
   vi.useFakeTimers({ toFake: ['Date'] })
   vi.setSystemTime(new Date('2026-12-07T15:00:00Z'))
@@ -138,6 +143,17 @@ describe('getArContext', () => {
     expect(caucion.usd).toBeNull()
   })
 
+  it('gives only the cauciones of the most recent operation date, one rate per term, and reports that date', async () => {
+    bodies = {
+      ...BODIES,
+      '/cauciones/ars': [
+        { plazo: 1, tasaActual: 20, fechaOperacion: day(1) }, { plazo: 7, tasaActual: 21, fechaOperacion: day(1) },
+        { plazo: 1, tasaActual: 22, fechaOperacion: day(0) }, { plazo: 3, tasaActual: 23, fechaOperacion: day(0) }, { plazo: 3, tasaActual: 24, fechaOperacion: day(0) },
+      ],
+    }
+    expect((await getArContext()).caucion.ars).toEqual({ date: day(0), rates: [{ plazo_days: 1, tna_pct: 22 }, { plazo_days: 3, tna_pct: 23 }] })
+  })
+
   it('summarises 30 days of MEP and CCL from fx_rates and the gap between them', async () => {
     const { fx_30d } = await getArContext()
     expect(mockDollar.mock.calls.map(c => c[0]).sort()).toEqual(['ccl', 'mep'])
@@ -190,7 +206,7 @@ describe('getArContext', () => {
     expect(ttls.get('arctx:v1:uva:last')).toBe(7 * 86_400)
     const n = calls.length
     await getArContext()
-    expect(calls).toHaveLength(n)
+    expect(calls.slice(n).map(c => c.url.slice(BASE.length))).toEqual(['/cauciones/usd']) // only the source that came back empty (null is not cached) is asked again
   })
 
   it('serves the last good copy when a source fails after its fresh copy expired', async () => {
@@ -202,6 +218,31 @@ describe('getArContext', () => {
     expect(out.uva).toEqual({ ars: 2229.3, date: day(0) })
     expect(out.plazo_fijo!.banks).toBe(7)
     expect(out.fx_30d!.mep!.last).toBe(1470)
+  })
+
+  it('never discards a freshly fetched value because the write of its last good copy failed', async () => {
+    lastWriteFails = true
+    const out = await getArContext()
+    expect(out.uva).toEqual({ ars: 2229.3, date: day(0) })
+    expect(out.plazo_fijo!.banks).toBe(7)
+  })
+
+  it('caches a reduction that yields null neither for 6 hours nor as the last good copy, and keeps the previous good copy', async () => {
+    const none = { ...BODIES, '/tasas/plazoFijo': [{ entidad: 'BANCO A', tnaClientes: 0 }] } // no bank with a rate: the reduction is null
+    bodies = none
+    expect((await getArContext()).plazo_fijo).toBeNull()
+    expect(store.has('arctx:v1:plazo-fijo')).toBe(false)
+    expect(store.has('arctx:v1:plazo-fijo:last')).toBe(false)
+
+    bodies = BODIES
+    await getArContext()
+    expect(store.has('arctx:v1:plazo-fijo:last')).toBe(true)
+    const kept = store.get('arctx:v1:plazo-fijo:last')
+    store.delete('arctx:v1:plazo-fijo')
+    bodies = none
+    expect((await getArContext()).plazo_fijo!.banks).toBe(7)
+    expect(store.get('arctx:v1:plazo-fijo:last')).toBe(kept)
+    expect(store.has('arctx:v1:plazo-fijo')).toBe(false)
   })
 
   it('asks every request with a 10 second timeout signal', async () => {

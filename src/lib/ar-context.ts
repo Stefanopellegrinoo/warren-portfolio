@@ -39,13 +39,15 @@ const latest = (rows: Point[], upTo = '9999-12-31') =>
 /** argentinadatos' TNA of plazo fijo and depósitos are fractions (0.19), though its OpenAPI says percent: a value up to 2 is read as a fraction. */
 const tnaPct = (v: number) => r2(v <= 2 ? v * 100 : v)
 
-/** One source: `cached` for the fresh copy, `<key>:last` for the last good one. A failure serves the last good copy, else null. */
+/** One source: `cached` for the fresh copy, `<key>:last` for the last good one. A failure, or a reduction that yields null
+ *  (nothing to cache or keep), serves the last good copy, else null. A failing write of the last copy never loses the fresh value. */
 async function source<T>(name: string, load: () => Promise<T>): Promise<T | null> {
   const key = `arctx:v1:${name}`
   try {
     return await cached(key, FRESH_SEC, async () => {
       const value = await load()
-      await cacheRoute(`${key}:last`, value, KEPT_SEC)
+      if (value === null) throw new Error('nothing to serve')
+      await cacheRoute(`${key}:last`, value, KEPT_SEC).catch(err => console.warn(`[ar-context] ${name} last copy:`, err instanceof Error ? err.message : err))
       return value
     })
   } catch (err) {
@@ -62,9 +64,12 @@ const fromApi = <S extends z.ZodType, T>(name: string, path: string, schema: S, 
     return reduce(schema.parse(await res.json()), argentinaDate())
   })
 
-const curve = (rows: z.infer<typeof caucion>) => {
-  const rates = [...rows].sort((a, b) => a.plazo - b.plazo).slice(0, CAUCION_TERMS).map(r => ({ plazo_days: r.plazo, tna_pct: r2(r.tasaActual) })) // tasaActual is already a percent
-  return rates.length ? { date: rows.find(r => r.fechaOperacion)?.fechaOperacion ?? null, rates } : null
+/** The rows of the most recent operation date only (all of them when none is dated), one per term (the first listed). */
+const curve = (all: z.infer<typeof caucion>) => {
+  const date = all.reduce<string | null>((best, r) => (r.fechaOperacion && (best === null || r.fechaOperacion > best) ? r.fechaOperacion : best), null)
+  const rows = all.filter(r => (r.fechaOperacion ?? null) === date).filter((r, i, rs) => rs.findIndex(o => o.plazo === r.plazo) === i)
+  const rates = rows.sort((a, b) => a.plazo - b.plazo).slice(0, CAUCION_TERMS).map(r => ({ plazo_days: r.plazo, tna_pct: r2(r.tasaActual) })) // tasaActual is already a percent
+  return rates.length ? { date, rates } : null
 }
 
 /** MEP or CCL over the 30 days before today, from fx_rates (closed days: today's rate is still moving). */

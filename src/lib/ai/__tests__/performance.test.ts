@@ -2,7 +2,7 @@
 // odd/tasks/ai-experience.md S15, T10c: get_performance reads what Warren already computes (the derived series, the
 // risk functions of /statistics, the benchmark comparison, the CCL history and the insights); a source that fails is null.
 import { describe, it, expect, vi, beforeEach } from 'vitest'
-import { computeUniverseRiskMetrics } from '@/lib/asset-universe'
+import { computeUniverseRiskMetrics, computeUniverseTwr } from '@/lib/asset-universe'
 
 const h = vi.hoisted(() => ({
   getDerivedSeries: vi.fn(),
@@ -64,6 +64,20 @@ describe('getPerformance', () => {
     expect(out.returns.ytd).toMatchObject({ from: '2025-12-31', twr_pct: 50 })
     expect(out.returns['1y']).toBeNull() // the series starts 2025-12-31, after 2025-12-04
     expect(out.returns.since_start).toMatchObject({ from: '2025-12-31', twr_pct: 50 })
+  })
+
+  it('leaves deposits out of twr_pct: with external flows it is the flow-adjusted return of computeUniverseTwr, not the change in value', async () => {
+    // 100 → 120 organically, then a 50 deposit lands on 2026-11-27 (185 = 135 + 50), then 185 → 200.
+    const rows = [row('2025-12-31', 100), row('2026-11-03', 120), row('2026-11-27', 185), row('2026-12-04', 200)]
+    const externalFlows = [{ date: '2026-11-27', amount: 50 }]
+    h.getDerivedSeries.mockResolvedValue(series(rows, { externalFlows }))
+    const { series: twr } = computeUniverseTwr(rows, 'total', { externalFlows, transactions: [], income: [] })
+    const expected = Math.round((twr.at(-1)!.twrIndex / twr[0].twrIndex - 1) * 1e4) / 100
+
+    const out: any = await getPerformance(ctx)
+    expect(out.returns.since_start.twr_pct).toBe(expected)
+    expect(out.returns.since_start.twr_pct).toBeLessThan(100) // the value doubled; the deposit is not return
+    expect(out.value.now.usd).toBe(200)
   })
 
   it('compares each window with the CCL dollar over the same dates, and restates the return in pesos', async () => {
