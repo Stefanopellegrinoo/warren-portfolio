@@ -62,9 +62,11 @@ function AiNotice() {
 }
 
 /** One question with radio cards: a fieldset with its legend, native radios (arrow keys move inside the group), and "Quitar" to take the answer back. */
-function Choices<T extends string>({ name, legend, clear, value, onChange, options, min = '10rem' }: {
+function Choices<T extends string>({ name, legend, hideLegend, clear, value, onChange, options, min = '10rem' }: {
   name: string
   legend: string
+  /** The card around the group already says it: keep the legend for screen readers only. */
+  hideLegend?: boolean
   /** Accessible name of the button that takes the answer back; none for a group that always has one. */
   clear?: string
   value: T | null
@@ -75,7 +77,7 @@ function Choices<T extends string>({ name, legend, clear, value, onChange, optio
 }) {
   return (
     <fieldset className="grid min-w-0 gap-2">
-      <legend className={cn(label, 'mb-2 p-0')}>{legend}</legend>
+      <legend className={cn(label, 'mb-2 p-0', hideLegend && 'sr-only')}>{legend}</legend>
       <div className="grid gap-2" style={{ gridTemplateColumns: `repeat(auto-fill, minmax(min(100%, ${min}), 1fr))` }}>
         {options.map(o => {
           const checked = o.value === value
@@ -158,15 +160,16 @@ function NoteRow({ note, onChange }: { note: Note; onChange: (notes: Note[]) => 
           </div>
         </div>
       ) : (
-        <div className="flex items-start gap-1">
-          <div className="min-w-0 flex-1">
+        // Wraps: the "¿Borrar la nota?" question does not fit beside a phone-width text, so it drops to its own line.
+        <div className="flex flex-wrap items-start gap-x-1">
+          <div className="min-w-[min(100%,12rem)] flex-1">
             <p data-note-text className="m-0 whitespace-pre-wrap break-words text-sm text-ink">{note.text}</p>
             <p className="m-0 mt-0.5 text-xs text-ink-3">Anotada el {when(note.createdAt)}</p>
           </div>
           <button type="button" aria-label={`Editar nota: ${note.text}`} className={iconButton} disabled={busy} onClick={edit}>
             <Pencil className="h-4 w-4" strokeWidth={1.5} aria-hidden="true" />
           </button>
-          <span data-confirm>
+          <span data-confirm className="ml-auto">
             <InlineConfirm question="¿Borrar la nota?" confirmLabel="Sí, borrar" onConfirm={remove} busy={busy} triggerLabel={`Borrar nota: ${note.text}`} triggerClassName={iconButton} className="px-1">
               <Trash2 className="h-4 w-4" strokeWidth={1.5} aria-hidden="true" />
             </InlineConfirm>
@@ -258,7 +261,7 @@ export default function ProfileTab({ active = true }: { active?: boolean }) {
 
             <Card id="ai-profile-level" title="Cuánta recomendación querés">
               <Choices
-                name="ai-level" legend="Cuánta recomendación querés" value={form.recommendationLevel} onChange={v => v && set('recommendationLevel', v)} min="16rem"
+                name="ai-level" legend="Cuánta recomendación querés" hideLegend value={form.recommendationLevel} onChange={v => v && set('recommendationLevel', v)} min="16rem"
                 options={LEVELS.map(value => ({ value, label: LEVEL_LABEL[value], help: LEVEL_HELP[value], ...(value === 'opinion' && { chip: 'Por defecto' }) }))}
               />
             </Card>

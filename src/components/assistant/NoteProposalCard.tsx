@@ -70,11 +70,21 @@ export default function NoteProposalCard({ chatId, proposal }: { chatId: string;
   const title = failed ? (resolved ? 'No se pudo confirmar' : 'No se pudo guardar la nota') : status === 'created' ? 'Anotado en tu perfil' : status === 'cancelled' ? 'No se guardó' : '¿Querés que recuerde esto?'
   const tone = failed ? 'bg-danger-soft text-danger' : status === 'created' ? 'bg-ok-soft text-ok' : status === 'cancelled' ? 'bg-neutral-soft text-neutral' : ''
   const Icon = failed ? AlertTriangle : status === 'created' ? Check : status === 'cancelled' ? X : BookmarkPlus
+  // Same chip as AlertProposalCard's: where the proposal stands, beside the title.
+  const badge = failed || status === 'cancelled' ? null
+    : status === 'created' ? { text: 'Guardada', cls: 'bg-ok-soft text-ok', dot: 'bg-ok-dot' }
+    : busy === 'save' ? { text: 'Guardando…', cls: 'bg-neutral-soft text-neutral', dot: 'bg-neutral-dot' }
+    : { text: 'Sin guardar', cls: 'bg-warn-soft text-warn', dot: 'bg-warn-dot' }
   return (
     <section role="group" aria-label="Propuesta de nota para tu perfil" aria-busy={busy === 'save' || undefined} className="overflow-hidden rounded-md border border-line bg-surface text-sm">
       <header className={cn('flex items-center gap-2 border-b border-line px-3 py-2.5 font-semibold', tone)}>
         <Icon className="h-4 w-4 flex-none" strokeWidth={1.5} aria-hidden="true" />
         <span>{title}</span>
+        {badge && (
+          <span data-badge className={cn('ml-auto inline-flex h-[22px] items-center gap-1.5 whitespace-nowrap rounded-full px-2 text-xs font-medium', badge.cls)}>
+            <i aria-hidden="true" className={cn('h-1.5 w-1.5 rounded-full', badge.dot)} />{badge.text}
+          </span>
+        )}
       </header>
       {/* The model's words, as text: a note is never markup. */}
       <p className="m-0 whitespace-pre-wrap break-words px-3 py-2.5 font-medium text-ink">{text}</p>
