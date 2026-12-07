@@ -116,7 +116,10 @@ function sameTicker(held: string, page: string) {
 async function loadPosition(supabase: SupabaseClient, userId: string, ticker: string) {
   try {
     const { body } = await loadPositionsPayload(supabase, userId, argentinaDate())
-    const held = body.positions?.find(p => sameTicker(String(p.ticker), ticker))
+    // The exact ticker first: a portfolio may hold both GGAL and BCBA:GGAL, and the page's own instrument wins.
+    const positions = body.positions ?? []
+    const held = positions.find(p => String(p.ticker).toUpperCase() === ticker.toUpperCase())
+      ?? positions.find(p => sameTicker(String(p.ticker), ticker))
     if (!held) return null
     const total = num(body.summary.total_market_value) ?? 0
     const value = num(held.market_value)
