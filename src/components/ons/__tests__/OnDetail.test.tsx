@@ -350,7 +350,7 @@ describe('OnDetail: issuer and AI analysis', () => {
     expect(out).toContain('aria-busy="true"')
   })
 
-  it('both cards come after the facts and the simulator (S3 keeps the simulator right after the facts) and before the chart; one column under 820 px, two above', () => {
+  it('both cards come after the facts and the simulator (S3 keeps the simulator right after the facts) and before the chart; one column up to 1080 px (the sidebar leaves no room for two before that), two above', () => {
     const out = html('YPF S.A.')
     const facts = index(out, 'aria-label="Lo principal"')
     const simulator = index(out, 'aria-labelledby="sim-title"')
@@ -362,7 +362,7 @@ describe('OnDetail: issuer and AI analysis', () => {
     expect(issuer).toBeGreaterThan(simulator)
     expect(ai).toBeGreaterThan(issuer)
     expect(history).toBeGreaterThan(ai)
-    expect(out).toMatch(/grid-cols-\[minmax\(0,1fr\)\][^"]*min-\[820px\]:grid-cols-2/)
+    expect(out).toMatch(/grid-cols-\[minmax\(0,1fr\)\][^"]*min-\[1081px\]:grid-cols-2/)
   })
 
   it('the page keeps what it had: the facts, the schedule and the terms', () => {
