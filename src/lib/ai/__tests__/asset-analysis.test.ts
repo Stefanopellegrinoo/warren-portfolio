@@ -6,6 +6,7 @@ import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
 import { METRICS, type MetricId } from '@/lib/fundamentals/catalog'
 import type { AssetPage } from '@/lib/fundamentals/service'
 import type { Metrics } from '@/lib/fundamentals/metrics'
+import { toStatements } from '@/lib/fundamentals/statements'
 import type { StreamEvent } from '../types'
 
 const mockStreamChat = vi.fn()
@@ -17,7 +18,7 @@ vi.mock('@/lib/fundamentals/service', () => ({ getAssetStatements: (...a: unknow
 vi.mock('@/lib/ai/crypto', () => ({ decryptApiKey: vi.fn() }))
 vi.mock('@/lib/supabase-server', () => ({ createServiceClient: vi.fn() }))
 
-const { generateAssetAnalysis, assetAsOf, ASSET_ANALYSIS_INSTRUCTION } = await import('../asset-analysis')
+const { generateAssetAnalysis, assetAsOf, ASSET_ANALYSIS_INSTRUCTION, ANALYSIS_ERROR } = await import('../asset-analysis')
 const { ADVICE_NOTICE } = await import('../guard')
 
 const KEY = 'sk-live-SECRET-key-123'
@@ -155,6 +156,24 @@ describe('generateAssetAnalysis', () => {
     reply(text('- uno'), done())
     expect((await run()).kind).toBe('ready')
     expect(dataOf().history).toBeNull()
+    // R4-003: one fixed line, nothing of the failure
+    expect(console.error).toHaveBeenCalledWith('[ai asset analysis] could not read the history')
+    expect(JSON.stringify((console.error as ReturnType<typeof vi.fn>).mock.calls)).not.toContain('secret detail')
+  })
+
+  // R3-001: statements.ts converts every amount to USD at each period end whatever the source reports in (its `currency`
+  // is the currency BEFORE the conversion), so the block's "USD millones" is true, and the instruction says how.
+  it('history is in USD millions even when the source reports in another currency: the statements arrive converted', async () => {
+    const reported = { currency: 'TWD', quarterly: {}, annual: { revenue: [{ end: '2024-12-31', value: 3.2e11 }, { end: '2025-12-31', value: 3.6e11 }] } }
+    const rates = new Map([['TWD', new Map([['2024-12-31', 32], ['2025-12-31', 30]])]])
+    mockStatements.mockResolvedValue({ ...toStatements(null, reported, rates), sources: {} })
+    reply(text('- uno'), done())
+    await run()
+    expect(dataOf().history).toEqual({ currency: 'USD', unit: 'millones', revenue: [{ end: '2024-12-31', value: 10000 }, { end: '2025-12-31', value: 12000 }] })
+  })
+
+  it('the instruction states the units: history in millions of USD converted at each period end, the position in USD', () => {
+    expect(ASSET_ANALYSIS_INSTRUCTION).toMatch(/millones de USD, convertidos a USD al cierre de cada período/)
   })
 
   it('the user\'s position in that ticker only: quantity, cost, price, value, result and weight; no ids, notes or other tickers', async () => {
@@ -163,6 +182,26 @@ describe('generateAssetAnalysis', () => {
     expect(dataOf().position).toEqual({ quantity: 3, avgCost: 1500, price: 2000, value: 600, pnl: 150, pnlPct: 0.33, weight: 0.6 })
     const sent = JSON.stringify(request().messages)
     for (const leak of ['row-id', 'user_id', 'first_bought', 'NOTA-SECRETA', 'AAPL']) expect(sent).not.toContain(leak)
+  })
+
+  // R3-002: the page names an Argentine share BCBA:GGAL, a portfolio may hold it as GGAL, and the other way round.
+  it.each([
+    ['a bare portfolio ticker for a prefixed page', 'BCBA:GGAL', 'GGAL'],
+    ['a prefixed portfolio ticker for a bare page', 'GGAL', 'BCBA:GGAL'],
+    ['the same prefixed ticker', 'BCBA:GGAL', 'BCBA:GGAL'],
+    ['a lower case ticker', 'bcba:ggal', 'GGAL'],
+  ])('finds the position: %s', async (_name, pageTicker, held) => {
+    mockPayload.mockResolvedValue(positionsPayload([{ ...HELD, ticker: held }]))
+    reply(text('- uno'), done())
+    await run({ page: page({ ticker: pageTicker }) })
+    expect(dataOf().position).toMatchObject({ quantity: 3, value: 600 })
+  })
+
+  it('does not mix two exchanges or two symbols: NASDAQ:GGAL is not BCBA:GGAL, GGALX is not GGAL', async () => {
+    mockPayload.mockResolvedValue(positionsPayload([{ ...HELD, ticker: 'NASDAQ:GGAL' }, { ...HELD, ticker: 'GGALX' }]))
+    reply(text('- uno'), done())
+    await run({ page: page({ ticker: 'BCBA:GGAL' }) })
+    expect(dataOf().position).toBeNull()
   })
 
   it('no position in it, or a portfolio that fails to load, means position null; the analysis still runs', async () => {
@@ -197,6 +236,24 @@ describe('generateAssetAnalysis', () => {
     const t = (out as { text: string }).text
     expect(t.length).toBeLessThanOrEqual(4000)
     expect(t.endsWith(ADVICE_NOTICE)).toBe(true)
+  })
+
+  // R3-003: the column counts characters (code points), and a cut must never leave half of an emoji.
+  it.each(['', 'x'])('a long answer of emoji is cut by code points, never inside a pair (prefix %j)', async prefix => {
+    reply(text(`${prefix}${'😀'.repeat(5000)}`), done())
+    const out = await run()
+    expect(out.kind).toBe('ready')
+    const t = (out as { text: string }).text
+    expect(t).not.toMatch(/[\uD800-\uDBFF](?![\uDC00-\uDFFF])|(?<![\uD800-\uDBFF])[\uDC00-\uDFFF]/)
+    expect([...t].length).toBe(4000)
+    expect(t.endsWith(ADVICE_NOTICE)).toBe(true)
+  })
+
+  // R2: one text for the lib, the route and the card.
+  it('the rail\'s retraction carries the exported error constant', async () => {
+    reply(text('```js\nx\n```'), done())
+    expect(await run()).toEqual({ kind: 'error', message: ANALYSIS_ERROR })
+    expect(ANALYSIS_ERROR).toBe('No pudimos armar el análisis. Probá de nuevo en un rato.')
   })
 
   it('a code fence, HTML or the canary in the text is an error with a fixed message, never the text', async () => {

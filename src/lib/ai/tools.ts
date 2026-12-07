@@ -292,6 +292,8 @@ async function getOnDetails({ supabase }: ToolContext, id: string) {
   const { row, detail } = found
   // The schedule from the first payment on or after the data's date: flows already paid are not "next". Not an exact
   // match on nextPayDate, which is null without a price and may be formatted apart from the schedule.
+  // Both dates are ISO strings (YYYY-MM-DD), so comparing them as text is comparing days. With every flow before the data
+  // date there is no next one: the schedule is empty, not the paid flows.
   const exact = detail.schedule.findIndex(s => s.payDate === row.nextPayDate)
   const from = exact >= 0 ? exact : detail.schedule.findIndex(s => s.payDate >= detail.asOf)
   return {

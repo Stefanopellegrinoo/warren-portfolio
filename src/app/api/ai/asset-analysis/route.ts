@@ -10,7 +10,7 @@ import { isAuthFailure } from '@/lib/api-auth'
 import { marketDataMessage, serverError } from '@/lib/api/errors'
 import { rateLimit, tooManyRequests } from '@/lib/rate-limit'
 import { loadSettings } from '@/lib/ai/chat'
-import { assetAsOf, generateAssetAnalysis, type AssetAnalysisResult } from '@/lib/ai/asset-analysis'
+import { ANALYSIS_ERROR, assetAsOf, generateAssetAnalysis, type AssetAnalysisResult } from '@/lib/ai/asset-analysis'
 import { AssetError, getAssetPage } from '@/lib/fundamentals/service'
 import { jsonError, signedIn } from '../chats/shared'
 
@@ -23,7 +23,6 @@ const READ_LIMIT = 60
 const WINDOW_SEC = 60
 const TIMEOUT_MS = 60_000
 const MAX_BODY_BYTES = 4 * 1024
-const ANALYSIS_ERROR = 'No pudimos armar el análisis. Probá de nuevo en un rato.'
 const INVALID = 'Ese ticker no es válido. Revisá cómo está escrito.'
 const NOT_SET_UP = 'Configurá tu proveedor y API key.'
 const COLUMNS = 'ticker, as_of, text, provider, model, created_at'

@@ -13,7 +13,15 @@ vi.hoisted(() => {
   })
 })
 
+// The lib is only read for its error constant (below): its server-side imports stay out of this test.
+vi.mock('@/lib/ai/providers', () => ({ streamChat: vi.fn() }))
+vi.mock('@/lib/positions-payload', () => ({ loadPositionsPayload: vi.fn() }))
+vi.mock('@/lib/fundamentals/service', () => ({ getAssetStatements: vi.fn(), getAssetPage: vi.fn() }))
+vi.mock('@/lib/ai/crypto', () => ({ decryptApiKey: vi.fn() }))
+vi.mock('@/lib/supabase-server', () => ({ createServiceClient: vi.fn() }))
+
 import { AnalysisCard } from '../AnalysisCard'
+import { ANALYSIS_ERROR } from '@/lib/ai/asset-analysis'
 import { ADVICE_NOTICE } from '@/lib/ai/guard'
 import { clearAssistantQuestion, pendingAssistantQuestion } from '@/components/assistant/open-state'
 
@@ -132,7 +140,8 @@ describe('AnalysisCard', () => {
     const el = await mount()
     fetchMock.mockRejectedValueOnce(new Error('network'))
     await click(button(el, 'Analizar con IA'))
-    expect(text(el)).toContain('No pudimos armar el análisis.')
+    // R2: the card cannot import the server module's constant (a client file), so its copy is pinned to it here.
+    expect(text(el)).toContain(ANALYSIS_ERROR)
     fetchMock.mockResolvedValueOnce(json({ error: 'Demasiados pedidos. Probá en un minuto.' }, 429))
     await click(button(el, 'Reintentar'))
     expect(text(el)).toContain('Demasiados pedidos. Probá en un minuto.')

@@ -19,14 +19,15 @@ import type { TokenUsage } from './types'
 const MAX_TOKENS = 1000
 const TEXT_MAX = 4000 // the column's check (migration 061)
 const YEARS = 3
-const ANALYSIS_ERROR = 'No pudimos armar el análisis. Probá de nuevo en un rato.'
+/** The one text for a failed analysis: this lib, the route and (a client file cannot import this module) the card's copy of it, pinned equal by the card's test. */
+export const ANALYSIS_ERROR = 'No pudimos armar el análisis. Probá de nuevo en un rato.'
 const round = (n: number, digits = 6) => Math.round(n * 10 ** digits) / 10 ** digits
 const num = (v: unknown): number | null => (typeof v === 'number' && Number.isFinite(v) ? v : null)
 
 export const ASSET_ANALYSIS_INSTRUCTION = [
   'Tarea: analizá el balance de la empresa con los datos que van en el mensaje.',
   '- Escribí de 4 a 6 viñetas (cada una empieza con "- ") que cubran, en este orden, sus fortalezas, sus riesgos y qué mirar en el próximo balance. Empezá cada viñeta con su rótulo en negrita: "**Fortaleza:**", "**Riesgo:**" o "**Qué mirar:**".',
-  '- Cada monto lleva su moneda: los de "history" están en millones de USD, los de "position" en USD y el precio en "price_currency". Los márgenes, el ROE y el crecimiento ya vienen en porcentaje (46 = 46 %); "peers_median" son los múltiplos medianos de sus competidoras.',
+  '- Cada monto lleva su moneda: los de "history" están en millones de USD, convertidos a USD al cierre de cada período (la empresa puede reportar en otra moneda), los de "position" en USD y el precio en "price_currency". Los márgenes, el ROE y el crecimiento ya vienen en porcentaje (46 = 46 %); "peers_median" son los múltiplos medianos de sus competidoras.',
   '- Sin recomendaciones de compra ni de venta, ni opiniones sobre si conviene comprar, mantener o vender. Usá solo los datos del mensaje, no inventes cifras; si un dato falta, no lo menciones.',
   '- Si hay "position", podés decir cuánto pesa en la cartera del usuario, sin aconsejar qué hacer con ella.',
   '- "Qué mirar" son indicadores a seguir en el próximo balance, no predicciones. Nombrá la fecha del balance ("as_of").',
@@ -63,7 +64,11 @@ export function assetAsOf(page: AssetPage): string | null {
 
 const HISTORY_LINES: YahooLine[] = ['revenue', 'netIncome', 'freeCashFlow']
 
-/** The last three annual values of revenue, net income and FCF, in USD millions; each line from the first source that has it. */
+/**
+ * The last three annual values of revenue, net income and FCF, in USD millions; each line from the first source that has it.
+ * The currency is USD whatever a source reports in: toStatements (statements.ts) converts every amount to USD at each period
+ * end, and `SourceStatements.currency` is the one BEFORE that conversion (a period with no rate is left out, not shown unconverted).
+ */
 function historyOf(s: AssetStatements) {
   const sources = [s.sec, s.yahoo, s.tradingview].filter((x): x is SourceStatements => !!x)
   const out: Record<string, { end: string; value: number }[]> = {}
@@ -78,15 +83,28 @@ async function loadHistory(ticker: string) {
   try {
     return historyOf(await getAssetStatements(ticker))
   } catch {
-    return null // the analysis is still worth writing without the history; the error could carry a source's detail
+    console.error('[ai asset analysis] could not read the history') // fixed line: the error could carry a source's detail
+    return null // the analysis is still worth writing without the history
   }
+}
+
+/** The symbol without its exchange: `BCBA:GGAL` is `GGAL`. */
+const bare = (t: string) => t.toUpperCase().split(':').pop() ?? ''
+
+/**
+ * Whether a portfolio ticker is the page's: the same text, or the same symbol when one side names its exchange (the page
+ * says `BCBA:GGAL`, the portfolio may hold `GGAL`, and the other way round). Two different exchanges never match.
+ */
+function sameTicker(held: string, page: string) {
+  const [a, b] = [held.toUpperCase(), page.toUpperCase()]
+  return a === b || (a.includes(':') !== b.includes(':') && bare(a) === bare(b))
 }
 
 /** The user's position in this ticker: no ids, notes or dates. Null when they hold none or the portfolio does not load. */
 async function loadPosition(supabase: SupabaseClient, userId: string, ticker: string) {
   try {
     const { body } = await loadPositionsPayload(supabase, userId, argentinaDate())
-    const held = body.positions?.find(p => String(p.ticker).toUpperCase() === ticker.toUpperCase())
+    const held = body.positions?.find(p => sameTicker(String(p.ticker), ticker))
     if (!held) return null
     const total = num(body.summary.total_market_value) ?? 0
     const value = num(held.market_value)
@@ -137,6 +155,8 @@ export async function generateAssetAnalysis(o: GenerateAssetAnalysisOptions): Pr
     return { kind: 'error', message: ANALYSIS_ERROR }
   }
   const notice = `\n\n${ADVICE_NOTICE}`
-  // The fixed notice is written by the server and always fits the column.
-  return { kind: 'ready', asOf, text: `${text.trim().slice(0, TEXT_MAX - notice.length)}${notice}` }
+  // The fixed notice is written by the server and always fits the column. The column counts characters (code points):
+  // cutting by UTF-16 units could leave half of an emoji.
+  const room = TEXT_MAX - [...notice].length
+  return { kind: 'ready', asOf, text: `${[...text.trim()].slice(0, room).join('')}${notice}` }
 }
