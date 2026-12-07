@@ -58,7 +58,7 @@ Every new use keeps the guardrails (`odd/tasks/ai-guardrails.md`): user-typed te
 | T9a | S10 | writer, parallel with T9c | done (L24) | 641ac71, f413c0d |
 | T9c | S12 | writer, parallel with T9a | done (L24) | 39ff231, 5404d18; review `review-eab02c2a96eb3c7b` |
 | T9b | S11 | writer, after T9a | done (L24) | 08d786e..ed6df32, ebb1c41, 6b5fe78..516a32d; reviews `review-697e78baee70519a`, `review-41e2929584b96e25` |
-| T9d | S13 | writer, after T9b | in progress | |
+| T9d | S13 | writer, after T9b | done (L27) | 36aefeb..d628746, 1201bcc, f886add, fdb7bf9; reviews `review-cece03efb85b1313`, `review-490a46f863532fc6` |
 
 ### T2 design (parent, binding for the writers)
 
@@ -664,3 +664,19 @@ Order: T9a and T9c run in parallel (disjoint surfaces), then T9b, then T9d. Ever
     - R2: one error constant instead of three.
     - R4-003: log a history fetch failure.
     - R3-005: a test where every ON flow falls before the data date.
+- L27 (2026-12-07) T9d done, together with the L26 fixes.
+  - The first writer was cancelled when the session shut down, with no changes. It was relaunched with the L26 fixes first (36aefeb), then T9d:
+    - the issuer map `src/lib/on-issuers.ts` (1f6c09f);
+    - the ON analysis in the lib, route and tools (3a285fc);
+    - the card taking its words as props (8f5671b);
+    - the "Emisor" card (e6fc65a);
+    - "Analizar con IA" on the ON page (d628746).
+  - Statements are converted to USD at each period end, so the history's USD label is correct; the instruction now says so.
+  - The issuer spellings are assumptions, not checked against the production catalog. The owner was asked to check them.
+  - Native review of `31c6ed4..d628746`, item 2: APPROVED (`review-cece03efb85b1313`). Its advisory (exact ticker first) was fixed by the parent, RED then GREEN (1201bcc).
+  - Review of `7c2d6e9..1201bcc`, item 2: APPROVED (`review-490a46f863532fc6`).
+    - Its R3-001 showed that matching a bare ticker to a prefixed one was wrong in Warren: `BCBA:GGAL` is the BYMA local share and a bare `GGAL` is the US ADR, with a different ratio. So L26's R3-002 was reverted to an exact, case-insensitive match.
+    - Also fixed: `loadOn` picks the requested ISIN, and the ON price unit follows the ON's `currency`.
+    - All three were fixed by a writer, RED then GREEN (fdb7bf9).
+  - Visual check by a writer: 40+ screenshots at 1440, 1100, 1024, 820 and 390, light and dark. Between 820 and 1080 the two cards were too narrow (the sidebar takes 264 px), so they go two-column from 1081 px (f886add).
+
