@@ -1,0 +1,185 @@
+<!doctype html>
+<html lang="es"><head><meta charset="utf-8"><title>Warren · design system</title>
+<meta name="viewport" content="width=1440">
+<style>
+*{box-sizing:border-box}
+:root{color-scheme:light;--bg:#faf9f7; --sidebar:#f2f0ec; --surface:#ffffff; --surface-2:#f0eee9; --hover:#eae7e1; --line:#e4e1db; --line-strong:#8f887e; --ink:#1c1a17; --ink-2:#57514a; --ink-3:#6e675f; --accent:#0b6b64; --accent-ink:#0a5f59; --accent-soft:#e2efed; --on-accent:#ffffff; --ring:#0b6b64; --primary:#1c1a17; --primary-hover:#34312c; --on-primary:#faf9f7; --danger:#a8281c; --danger-soft:#f9e8e5; --danger-dot:#c8382a; --warn:#7f5200; --warn-soft:#f7eedb; --warn-dot:#c98a12; --info:#1d4f8c; --info-soft:#e5edf7; --info-dot:#3b72b8; --ok:#2a6630; --ok-soft:#e4efe2; --ok-dot:#3f8c45; --neutral:#57514a; --neutral-soft:#ece9e3; --neutral-dot:#8f887e; --series-1:#2a78d6; --series-2:#eb6834; --series-3:#1baf7a; --shadow-pop:0 1px 2px rgb(28 26 23 / 0.06), 0 8px 24px -6px rgb(28 26 23 / 0.16); --shadow-toast:0 2px 4px rgb(28 26 23 / 0.08), 0 12px 32px -8px rgb(28 26 23 / 0.24);--shadow-pop:0 1px 2px rgb(28 26 23 / 0.06), 0 8px 24px -6px rgb(28 26 23 / 0.16);--shadow-toast:0 2px 4px rgb(28 26 23 / 0.08), 0 12px 32px -8px rgb(28 26 23 / 0.24);}
+.dark{color-scheme:dark;--bg:#161513; --sidebar:#1c1b18; --surface:#1f1d1a; --surface-2:#252320; --hover:#2b2925; --line:#2f2d29; --line-strong:#7a746b; --ink:#ece9e4; --ink-2:#b6b0a7; --ink-3:#9a948b; --accent:#4fb8ac; --accent-ink:#6ccabf; --accent-soft:#16302d; --on-accent:#0e1514; --ring:#6ccabf; --primary:#ece9e4; --primary-hover:#d6d2cb; --on-primary:#161513; --danger:#f2948a; --danger-soft:#3a1d19; --danger-dot:#e5675a; --warn:#e6b65c; --warn-soft:#33290f; --warn-dot:#d39a2b; --info:#92b8ec; --info-soft:#182639; --info-dot:#5b8fd4; --ok:#8fcb8c; --ok-soft:#182a1a; --ok-dot:#5aa65f; --neutral:#b6b0a7; --neutral-soft:#2a2825; --neutral-dot:#7a746b; --series-1:#3987e5; --series-2:#d95926; --series-3:#199e70; --shadow-pop:0 1px 2px rgb(0 0 0 / 0.4), 0 8px 24px -6px rgb(0 0 0 / 0.6); --shadow-toast:0 2px 4px rgb(0 0 0 / 0.4), 0 12px 32px -8px rgb(0 0 0 / 0.7);--shadow-pop:0 1px 2px rgb(0 0 0 / 0.4), 0 8px 24px -6px rgb(0 0 0 / 0.6);--shadow-toast:0 2px 4px rgb(0 0 0 / 0.4), 0 12px 32px -8px rgb(0 0 0 / 0.7);}
+body{margin:0;width:1440px;background:#faf9f7;font:400 14px/1.5 "IBM Plex Sans",system-ui,sans-serif;font-feature-settings:"tnum" 1,"zero" 0;-webkit-font-smoothing:antialiased}
+:focus-visible{outline:2px solid var(--ring);outline-offset:2px}
+@media (prefers-reduced-motion:reduce){*{animation-duration:.01ms!important;transition-duration:.01ms!important}}
+.board{background:var(--bg);color:var(--ink);padding:40px 48px}
+h1{font:500 28px/1.2 "Newsreader",Georgia,serif;margin:0 0 4px;letter-spacing:-.01em}
+h2{font:600 16px/1.3 "IBM Plex Sans",system-ui,sans-serif;margin:0 0 20px;padding-bottom:8px;border-bottom:1px solid var(--line-strong)}
+h3{font:500 12px/1.3 "IBM Plex Sans",system-ui,sans-serif;text-transform:uppercase;letter-spacing:.06em;color:var(--ink-3);margin:24px 0 10px}
+h4{font-size:13px;font-weight:500;margin:0 0 6px;color:var(--ink-2)}
+code{font-family:"IBM Plex Mono",ui-monospace,monospace;font-size:12px}
+small{color:var(--ink-3);font-size:12px} .cap{color:var(--ink-3);font-size:13px}
+.intro{padding:40px 48px 8px;background:var(--bg);color:var(--ink)} .intro p{color:var(--ink-2);margin:0;max-width:860px}
+.swgrid{display:grid;grid-template-columns:repeat(4,1fr);gap:20px 24px}
+.sw{list-style:none;margin:0;padding:0;display:grid;gap:6px} .sw li{display:flex;gap:10px;align-items:center}
+.chip{width:32px;height:32px;border-radius:6px;border:1px solid var(--line-strong);flex:none}
+.type{display:grid;grid-template-columns:repeat(2,1fr);gap:8px 40px} .type div{padding:8px 0;border-bottom:1px solid var(--line)}
+.scale{display:flex;gap:16px;align-items:flex-end;flex-wrap:wrap} .scale div{background:var(--accent-soft);color:var(--ink);border:1px solid var(--line)}
+.rads{display:flex;gap:20px} .rads div{width:88px;height:56px;background:var(--surface);border:1px solid var(--line-strong);display:grid;place-items:center;font-size:12px;color:var(--ink-2)}
+.shads{display:flex;gap:28px} .shads div{width:200px;height:72px;background:var(--surface);border:1px solid var(--line);border-radius:6px;display:grid;place-items:center;font-size:12px;color:var(--ink-2)}
+.cols{display:grid;grid-template-columns:minmax(0,5fr) minmax(0,7fr);gap:40px}
+.card{background:var(--surface);border:1px solid var(--line);border-radius:6px;padding:20px;box-shadow:var(--shadow-pop)} .card.flat{box-shadow:none;padding:12px 20px}
+.figs{display:grid;grid-template-columns:repeat(3,1fr);gap:16px;margin:0} .figs dt{font-size:13px;color:var(--ink-3)} .figs dd{margin:0;font-size:16px;font-weight:500} .figs dd.cap{font-size:13px;font-weight:400;color:var(--ink-3);margin-top:2px}
+.ok{color:var(--ok)} .bad{color:var(--danger)} .mut{color:var(--ink-3)}
+.row{display:flex;gap:10px;flex-wrap:wrap;align-items:flex-end;margin-bottom:10px}
+.btn{display:inline-flex;align-items:center;justify-content:center;height:36px;padding:0 12px;border:1px solid transparent;border-radius:4px;font-family:inherit;font-size:14px;font-weight:500;line-height:1;cursor:pointer;text-decoration:none;white-space:nowrap}
+.btn.def{background:var(--primary);color:var(--on-primary)} .btn.def:hover{background:var(--primary-hover)}
+.btn.out{background:var(--surface);color:var(--ink);border-color:var(--line-strong)} .btn.out:hover,.btn.sec:hover{background:var(--hover)}
+.btn.sec{background:var(--surface-2);color:var(--ink)}
+.btn.gho{background:transparent;color:var(--ink-2)} .btn.gho:hover{background:var(--hover);color:var(--ink)}
+.btn.des{background:var(--danger-soft);color:var(--danger)} .btn.lnk{color:var(--accent-ink);background:none} .btn.lnk:hover{text-decoration:underline;text-underline-offset:4px}
+.btn.sm{height:32px;font-size:13px;padding:0 10px} .btn.xs{height:24px;font-size:12px;padding:0 8px} .btn.lg{height:40px;padding:0 16px} .btn.icon{width:32px;height:32px;padding:0}
+.btn:disabled{opacity:.5;cursor:not-allowed}
+.fld{display:grid;gap:4px;font-size:13px;color:var(--ink-2)}
+.inp{height:36px;min-width:160px;border:1px solid var(--line-strong);border-radius:8px;background:var(--surface);color:var(--ink);padding:0 10px;font-family:inherit;font-size:14px}
+.inp:focus-visible{border-color:var(--ring);outline:2px solid var(--ring);outline-offset:2px}
+.bdg{display:inline-flex;align-items:center;gap:6px;height:24px;padding:0 10px;border-radius:999px;font-size:12px;font-weight:500}
+.bdg i{width:6px;height:6px;border-radius:50%}
+.bdg.ok{background:var(--ok-soft);color:var(--ok)} .bdg.ok i{background:var(--ok-dot)}
+.bdg.dan{background:var(--danger-soft);color:var(--danger)} .bdg.dan i{background:var(--danger-dot)}
+.bdg.warn{background:var(--warn-soft);color:var(--warn)} .bdg.warn i{background:var(--warn-dot)}
+.bdg.info{background:var(--info-soft);color:var(--info)} .bdg.info i{background:var(--info-dot)}
+.bdg.neu{background:var(--neutral-soft);color:var(--neutral)} .bdg.neu i{background:var(--neutral-dot)}
+table{width:100%;border-collapse:collapse;font-size:14px;font-variant-numeric:tabular-nums}
+th,td{text-align:right;padding:10px 12px 10px 0} thead th{font-size:13px;font-weight:400;color:var(--ink-3);border-bottom:1px solid var(--line-strong);padding:8px 12px 8px 0}
+th.l,tbody th{text-align:left} tbody th{font-weight:400} tbody th small{display:block}
+tbody tr{border-bottom:1px solid var(--line)} tbody tr:last-child{border-bottom:0} tbody tr:hover{background:var(--hover)}
+.sheet{width:340px;background:var(--surface);border:1px solid var(--line);border-radius:6px;box-shadow:var(--shadow-toast);display:flex;flex-direction:column}
+.sheet header{display:flex;justify-content:space-between;align-items:center;padding:8px 8px 8px 16px;border-bottom:1px solid var(--line)}
+.sheet .body{padding:16px} .sheet footer{display:flex;justify-content:flex-end;gap:8px;padding:12px 16px;border-top:1px solid var(--line);background:var(--surface-2);border-radius:0 0 6px 6px}
+.nav{display:grid;gap:1px;background:var(--sidebar);padding:8px 12px;border-radius:6px}
+.lk{position:relative;display:flex;align-items:center;min-height:32px;padding:0 8px;border-radius:6px;color:var(--ink-2);text-decoration:none} .lk:hover{background:var(--hover);color:var(--ink)}
+.lk.act{background:var(--surface);color:var(--ink);font-weight:500;box-shadow:0 0 0 1px var(--line)}
+.lk.act::before{content:"";position:absolute;left:-12px;top:8px;bottom:8px;width:2px;border-radius:2px;background:var(--accent)}
+.series{display:flex;gap:12px;margin-top:8px} .series span{display:flex;gap:6px;align-items:center;font-size:12px;color:var(--ink-2)} .series i{width:12px;height:12px;border-radius:3px}
+</style></head><body>
+<header class="intro"><h1>Warren · design system</h1>
+<p>Rendered from <code>src/app/globals.css</code>, <code>tailwind.config.js</code> and the shared UI primitives. Light theme first, dark theme below. Values match <code>design/system.md</code>.</p></header>
+<main>
+<section class="board" aria-labelledby="h-type"><h2 id="h-type">Typography, spacing, radius, shadows</h2>
+<h3>Type scale (IBM Plex Sans · Newsreader for the wordmark · IBM Plex Mono for shortcuts)</h3>
+<div class="type">
+<div style="font:500 20px/1 'Newsreader',Georgia,serif;letter-spacing:-.01em">Warren <small>wordmark · serif 20 / 500</small></div>
+<div style="font:600 16px/1.25 'IBM Plex Sans',system-ui,sans-serif">Título de diálogo <small>16 / 600</small></div>
+<div style="font:500 16px/1.5 'IBM Plex Sans',system-ui,sans-serif">+84.120,55 <small>figure value 16 / 500 tabular</small></div>
+<div style="font-size:14px">Texto de cuerpo y controles <small>14 / 400 · line-height 1.5</small></div>
+<div style="font-size:13px;color:var(--ink-3)">Etiqueta y encabezado de tabla <small>13 / 400 ink-3</small></div>
+<div style="font:500 12px/1.3 'IBM Plex Sans',system-ui,sans-serif;text-transform:uppercase;letter-spacing:.06em;color:var(--ink-3)">Personal <small>12 / 500 uppercase .06em</small></div>
+<div><kbd style="font:12px 'IBM Plex Mono',ui-monospace,monospace;border:1px solid var(--line);border-radius:4px;background:var(--bg);padding:2px 6px;color:var(--ink-3)">Ctrl K</kbd> <small>mono 12 · kbd</small></div>
+<div style="font-size:11px;color:var(--ink-3)">Eje de gráfico <small>11 · ink-3</small></div>
+</div>
+<h3>Spacing (4 px scale, Tailwind default): 2 · 4 · 6 · 8 · 10 · 12 · 16 · 20 · 24</h3>
+<div class="scale"><div style="width:2px;height:2px" title="2px"></div><div style="width:4px;height:4px" title="4px"></div><div style="width:6px;height:6px" title="6px"></div><div style="width:8px;height:8px" title="8px"></div><div style="width:10px;height:10px" title="10px"></div><div style="width:12px;height:12px" title="12px"></div><div style="width:16px;height:16px" title="16px"></div><div style="width:20px;height:20px" title="20px"></div><div style="width:24px;height:24px" title="24px"></div><div style="width:40px;height:40px" title="40px"></div></div>
+<h3>Radius (Tailwind default; buttons 4 · cards 6 · toasts/inputs 8 · dots full)</h3>
+<div class="rads"><div style="border-radius:4px">rounded 4</div><div style="border-radius:6px">md 6</div><div style="border-radius:8px">lg 8</div><div style="border-radius:999px">full</div></div>
+<h3>Shadows</h3>
+<div class="shads"><div style="box-shadow:var(--shadow-pop)"><code>--shadow-pop</code></div><div style="box-shadow:var(--shadow-toast)"><code>--shadow-toast</code></div></div>
+<h3>Chart series</h3><div class="series"><span><i style="background:var(--series-1)"></i>series-1</span><span><i style="background:var(--series-2)"></i>series-2</span><span><i style="background:var(--series-3)"></i>series-3</span><span><i style="background:var(--ok-dot)"></i>GAIN · ok-dot</span><span><i style="background:var(--danger-dot)"></i>LOSS · danger-dot</span></div>
+</section>
+<section class="board light" aria-labelledby="h-light"><h2 id="h-light">Light theme (<code>:root</code>)</h2>
+<h3>Colors</h3><div class="swgrid"><div class="grp"><h4>Surfaces</h4><ul class="sw"><li><span class="chip" style="background:var(--bg)"></span><span><code>--bg</code><br><small>#faf9f7</small></span></li><li><span class="chip" style="background:var(--sidebar)"></span><span><code>--sidebar</code><br><small>#f2f0ec</small></span></li><li><span class="chip" style="background:var(--surface)"></span><span><code>--surface</code><br><small>#ffffff</small></span></li><li><span class="chip" style="background:var(--surface-2)"></span><span><code>--surface-2</code><br><small>#f0eee9</small></span></li><li><span class="chip" style="background:var(--hover)"></span><span><code>--hover</code><br><small>#eae7e1</small></span></li></ul></div><div class="grp"><h4>Lines</h4><ul class="sw"><li><span class="chip" style="background:var(--line)"></span><span><code>--line</code><br><small>#e4e1db</small></span></li><li><span class="chip" style="background:var(--line-strong)"></span><span><code>--line-strong</code><br><small>#8f887e</small></span></li></ul></div><div class="grp"><h4>Text</h4><ul class="sw"><li><span class="chip" style="background:var(--ink)"></span><span><code>--ink</code><br><small>#1c1a17</small></span></li><li><span class="chip" style="background:var(--ink-2)"></span><span><code>--ink-2</code><br><small>#57514a</small></span></li><li><span class="chip" style="background:var(--ink-3)"></span><span><code>--ink-3</code><br><small>#6e675f</small></span></li></ul></div><div class="grp"><h4>Accent</h4><ul class="sw"><li><span class="chip" style="background:var(--accent)"></span><span><code>--accent</code><br><small>#0b6b64</small></span></li><li><span class="chip" style="background:var(--accent-ink)"></span><span><code>--accent-ink</code><br><small>#0a5f59</small></span></li><li><span class="chip" style="background:var(--accent-soft)"></span><span><code>--accent-soft</code><br><small>#e2efed</small></span></li><li><span class="chip" style="background:var(--on-accent)"></span><span><code>--on-accent</code><br><small>#ffffff</small></span></li><li><span class="chip" style="background:var(--ring)"></span><span><code>--ring</code><br><small>#0b6b64</small></span></li></ul></div><div class="grp"><h4>Primary</h4><ul class="sw"><li><span class="chip" style="background:var(--primary)"></span><span><code>--primary</code><br><small>#1c1a17</small></span></li><li><span class="chip" style="background:var(--primary-hover)"></span><span><code>--primary-hover</code><br><small>#34312c</small></span></li><li><span class="chip" style="background:var(--on-primary)"></span><span><code>--on-primary</code><br><small>#faf9f7</small></span></li></ul></div><div class="grp"><h4>Danger</h4><ul class="sw"><li><span class="chip" style="background:var(--danger)"></span><span><code>--danger</code><br><small>#a8281c</small></span></li><li><span class="chip" style="background:var(--danger-soft)"></span><span><code>--danger-soft</code><br><small>#f9e8e5</small></span></li><li><span class="chip" style="background:var(--danger-dot)"></span><span><code>--danger-dot</code><br><small>#c8382a</small></span></li></ul></div><div class="grp"><h4>Warn</h4><ul class="sw"><li><span class="chip" style="background:var(--warn)"></span><span><code>--warn</code><br><small>#7f5200</small></span></li><li><span class="chip" style="background:var(--warn-soft)"></span><span><code>--warn-soft</code><br><small>#f7eedb</small></span></li><li><span class="chip" style="background:var(--warn-dot)"></span><span><code>--warn-dot</code><br><small>#c98a12</small></span></li></ul></div><div class="grp"><h4>Info</h4><ul class="sw"><li><span class="chip" style="background:var(--info)"></span><span><code>--info</code><br><small>#1d4f8c</small></span></li><li><span class="chip" style="background:var(--info-soft)"></span><span><code>--info-soft</code><br><small>#e5edf7</small></span></li><li><span class="chip" style="background:var(--info-dot)"></span><span><code>--info-dot</code><br><small>#3b72b8</small></span></li></ul></div><div class="grp"><h4>Ok (gain)</h4><ul class="sw"><li><span class="chip" style="background:var(--ok)"></span><span><code>--ok</code><br><small>#2a6630</small></span></li><li><span class="chip" style="background:var(--ok-soft)"></span><span><code>--ok-soft</code><br><small>#e4efe2</small></span></li><li><span class="chip" style="background:var(--ok-dot)"></span><span><code>--ok-dot</code><br><small>#3f8c45</small></span></li></ul></div><div class="grp"><h4>Neutral</h4><ul class="sw"><li><span class="chip" style="background:var(--neutral)"></span><span><code>--neutral</code><br><small>#57514a</small></span></li><li><span class="chip" style="background:var(--neutral-soft)"></span><span><code>--neutral-soft</code><br><small>#ece9e3</small></span></li><li><span class="chip" style="background:var(--neutral-dot)"></span><span><code>--neutral-dot</code><br><small>#8f887e</small></span></li></ul></div><div class="grp"><h4>Chart series</h4><ul class="sw"><li><span class="chip" style="background:var(--series-1)"></span><span><code>--series-1</code><br><small>#2a78d6</small></span></li><li><span class="chip" style="background:var(--series-2)"></span><span><code>--series-2</code><br><small>#eb6834</small></span></li><li><span class="chip" style="background:var(--series-3)"></span><span><code>--series-3</code><br><small>#1baf7a</small></span></li></ul></div></div>
+<div class="cols">
+ <section class="col">
+  <h3>Card · figures</h3>
+  <div class="card">
+   <dl class="figs">
+    <div><dt>Valor de la cartera</dt><dd>$&nbsp;18.452.310,40</dd></div>
+    <div><dt>Resultado del día</dt><dd class="ok">+84.120,55</dd><dd class="cap">+0,46&nbsp;%</dd></div>
+    <div><dt>Resultado total</dt><dd class="bad">−312.904,10</dd><dd class="cap">−1,67&nbsp;%</dd></div>
+   </dl>
+  </div>
+  <h3>Buttons</h3>
+  <div class="row">
+   <button class="btn def">Comprar</button><button class="btn out">Cancelar</button><button class="btn sec">Exportar</button>
+   <button class="btn gho">Ver detalle</button><button class="btn des">Eliminar</button><a class="btn lnk" href="#t">Ver más</a>
+  </div>
+  <div class="row"><button class="btn def sm">Pequeño</button><button class="btn def xs">XS</button><button class="btn def lg">Grande</button><button class="btn def" disabled>Deshabilitado</button></div>
+  <h3>Input · select</h3>
+  <div class="row">
+   <label class="fld">Ticker<input class="inp" value="GGAL" /></label>
+   <label class="fld">Moneda<span class="selw"><select class="inp"><option>ARS</option><option>USD</option></select></span></label>
+  </div>
+  <h3>Badges · chips</h3>
+  <div class="row">
+   <span class="bdg ok"><i></i>Ganancia</span><span class="bdg dan"><i></i>Pérdida</span><span class="bdg warn"><i></i>Precio desactualizado</span>
+   <span class="bdg info"><i></i>CEDEAR</span><span class="bdg neu"><i></i>Sin precio</span>
+  </div>
+ </section>
+ <section class="col">
+  <h3>Table</h3>
+  <div class="card flat">
+  <table>
+   <thead><tr><th scope="col" class="l">Activo</th><th scope="col">Cantidad</th><th scope="col">Precio</th><th scope="col">Día</th><th scope="col">Resultado</th><th scope="col">Peso</th></tr></thead>
+   <tbody>
+    <tr><th scope="row">GGAL<small>Grupo Financiero Galicia</small></th><td>120</td><td>7.340,00</td><td class="ok">+2,1&nbsp;%</td><td class="ok">+48.200,00</td><td>12,4&nbsp;%</td></tr>
+    <tr><th scope="row">MELI<small>MercadoLibre (CEDEAR)</small></th><td>35</td><td>21.880,00</td><td class="bad">−0,8&nbsp;%</td><td class="bad">−15.730,50</td><td>9,8&nbsp;%</td></tr>
+    <tr><th scope="row">AL30<small>Bono soberano</small></th><td>4.000</td><td>58.200,00</td><td class="mut">Sin precio</td><td class="mut">—</td><td>7,1&nbsp;%</td></tr>
+   </tbody>
+  </table>
+  </div>
+  <h3>Sheet / side panel (phone drawer pattern)</h3>
+  <aside class="sheet" aria-label="Ejemplo de panel lateral">
+   <header><strong>Asistente IA</strong><button class="btn gho icon" aria-label="Cerrar panel">✕</button></header>
+   <div class="body"><p class="cap">Preguntá sobre tu cartera.</p>
+    <div class="nav"><a href="#t" class="lk">Resumen</a><a href="#t" class="lk act" aria-current="page">Asistente IA</a><a href="#t" class="lk">Gráficos</a></div></div>
+   <footer><button class="btn out">Cancelar</button><button class="btn def">Guardar</button></footer>
+  </aside>
+ </section>
+</div></section>
+<div class="dark"><section class="board dk" aria-labelledby="h-dk"><h2 id="h-dk">Dark theme (<code>:root[data-theme="dark"]</code>)</h2>
+<h3>Colors</h3><div class="swgrid"><div class="grp"><h4>Surfaces</h4><ul class="sw"><li><span class="chip" style="background:var(--bg)"></span><span><code>--bg</code><br><small>#161513</small></span></li><li><span class="chip" style="background:var(--sidebar)"></span><span><code>--sidebar</code><br><small>#1c1b18</small></span></li><li><span class="chip" style="background:var(--surface)"></span><span><code>--surface</code><br><small>#1f1d1a</small></span></li><li><span class="chip" style="background:var(--surface-2)"></span><span><code>--surface-2</code><br><small>#252320</small></span></li><li><span class="chip" style="background:var(--hover)"></span><span><code>--hover</code><br><small>#2b2925</small></span></li></ul></div><div class="grp"><h4>Lines</h4><ul class="sw"><li><span class="chip" style="background:var(--line)"></span><span><code>--line</code><br><small>#2f2d29</small></span></li><li><span class="chip" style="background:var(--line-strong)"></span><span><code>--line-strong</code><br><small>#7a746b</small></span></li></ul></div><div class="grp"><h4>Text</h4><ul class="sw"><li><span class="chip" style="background:var(--ink)"></span><span><code>--ink</code><br><small>#ece9e4</small></span></li><li><span class="chip" style="background:var(--ink-2)"></span><span><code>--ink-2</code><br><small>#b6b0a7</small></span></li><li><span class="chip" style="background:var(--ink-3)"></span><span><code>--ink-3</code><br><small>#9a948b</small></span></li></ul></div><div class="grp"><h4>Accent</h4><ul class="sw"><li><span class="chip" style="background:var(--accent)"></span><span><code>--accent</code><br><small>#4fb8ac</small></span></li><li><span class="chip" style="background:var(--accent-ink)"></span><span><code>--accent-ink</code><br><small>#6ccabf</small></span></li><li><span class="chip" style="background:var(--accent-soft)"></span><span><code>--accent-soft</code><br><small>#16302d</small></span></li><li><span class="chip" style="background:var(--on-accent)"></span><span><code>--on-accent</code><br><small>#0e1514</small></span></li><li><span class="chip" style="background:var(--ring)"></span><span><code>--ring</code><br><small>#6ccabf</small></span></li></ul></div><div class="grp"><h4>Primary</h4><ul class="sw"><li><span class="chip" style="background:var(--primary)"></span><span><code>--primary</code><br><small>#ece9e4</small></span></li><li><span class="chip" style="background:var(--primary-hover)"></span><span><code>--primary-hover</code><br><small>#d6d2cb</small></span></li><li><span class="chip" style="background:var(--on-primary)"></span><span><code>--on-primary</code><br><small>#161513</small></span></li></ul></div><div class="grp"><h4>Danger</h4><ul class="sw"><li><span class="chip" style="background:var(--danger)"></span><span><code>--danger</code><br><small>#f2948a</small></span></li><li><span class="chip" style="background:var(--danger-soft)"></span><span><code>--danger-soft</code><br><small>#3a1d19</small></span></li><li><span class="chip" style="background:var(--danger-dot)"></span><span><code>--danger-dot</code><br><small>#e5675a</small></span></li></ul></div><div class="grp"><h4>Warn</h4><ul class="sw"><li><span class="chip" style="background:var(--warn)"></span><span><code>--warn</code><br><small>#e6b65c</small></span></li><li><span class="chip" style="background:var(--warn-soft)"></span><span><code>--warn-soft</code><br><small>#33290f</small></span></li><li><span class="chip" style="background:var(--warn-dot)"></span><span><code>--warn-dot</code><br><small>#d39a2b</small></span></li></ul></div><div class="grp"><h4>Info</h4><ul class="sw"><li><span class="chip" style="background:var(--info)"></span><span><code>--info</code><br><small>#92b8ec</small></span></li><li><span class="chip" style="background:var(--info-soft)"></span><span><code>--info-soft</code><br><small>#182639</small></span></li><li><span class="chip" style="background:var(--info-dot)"></span><span><code>--info-dot</code><br><small>#5b8fd4</small></span></li></ul></div><div class="grp"><h4>Ok (gain)</h4><ul class="sw"><li><span class="chip" style="background:var(--ok)"></span><span><code>--ok</code><br><small>#8fcb8c</small></span></li><li><span class="chip" style="background:var(--ok-soft)"></span><span><code>--ok-soft</code><br><small>#182a1a</small></span></li><li><span class="chip" style="background:var(--ok-dot)"></span><span><code>--ok-dot</code><br><small>#5aa65f</small></span></li></ul></div><div class="grp"><h4>Neutral</h4><ul class="sw"><li><span class="chip" style="background:var(--neutral)"></span><span><code>--neutral</code><br><small>#b6b0a7</small></span></li><li><span class="chip" style="background:var(--neutral-soft)"></span><span><code>--neutral-soft</code><br><small>#2a2825</small></span></li><li><span class="chip" style="background:var(--neutral-dot)"></span><span><code>--neutral-dot</code><br><small>#7a746b</small></span></li></ul></div><div class="grp"><h4>Chart series</h4><ul class="sw"><li><span class="chip" style="background:var(--series-1)"></span><span><code>--series-1</code><br><small>#3987e5</small></span></li><li><span class="chip" style="background:var(--series-2)"></span><span><code>--series-2</code><br><small>#d95926</small></span></li><li><span class="chip" style="background:var(--series-3)"></span><span><code>--series-3</code><br><small>#199e70</small></span></li></ul></div></div>
+<div class="cols">
+ <section class="col">
+  <h3>Card · figures</h3>
+  <div class="card">
+   <dl class="figs">
+    <div><dt>Valor de la cartera</dt><dd>$&nbsp;18.452.310,40</dd></div>
+    <div><dt>Resultado del día</dt><dd class="ok">+84.120,55</dd><dd class="cap">+0,46&nbsp;%</dd></div>
+    <div><dt>Resultado total</dt><dd class="bad">−312.904,10</dd><dd class="cap">−1,67&nbsp;%</dd></div>
+   </dl>
+  </div>
+  <h3>Buttons</h3>
+  <div class="row">
+   <button class="btn def">Comprar</button><button class="btn out">Cancelar</button><button class="btn sec">Exportar</button>
+   <button class="btn gho">Ver detalle</button><button class="btn des">Eliminar</button><a class="btn lnk" href="#t">Ver más</a>
+  </div>
+  <div class="row"><button class="btn def sm">Pequeño</button><button class="btn def xs">XS</button><button class="btn def lg">Grande</button><button class="btn def" disabled>Deshabilitado</button></div>
+  <h3>Input · select</h3>
+  <div class="row">
+   <label class="fld">Ticker<input class="inp" value="GGAL" /></label>
+   <label class="fld">Moneda<span class="selw"><select class="inp"><option>ARS</option><option>USD</option></select></span></label>
+  </div>
+  <h3>Badges · chips</h3>
+  <div class="row">
+   <span class="bdg ok"><i></i>Ganancia</span><span class="bdg dan"><i></i>Pérdida</span><span class="bdg warn"><i></i>Precio desactualizado</span>
+   <span class="bdg info"><i></i>CEDEAR</span><span class="bdg neu"><i></i>Sin precio</span>
+  </div>
+ </section>
+ <section class="col">
+  <h3>Table</h3>
+  <div class="card flat">
+  <table>
+   <thead><tr><th scope="col" class="l">Activo</th><th scope="col">Cantidad</th><th scope="col">Precio</th><th scope="col">Día</th><th scope="col">Resultado</th><th scope="col">Peso</th></tr></thead>
+   <tbody>
+    <tr><th scope="row">GGAL<small>Grupo Financiero Galicia</small></th><td>120</td><td>7.340,00</td><td class="ok">+2,1&nbsp;%</td><td class="ok">+48.200,00</td><td>12,4&nbsp;%</td></tr>
+    <tr><th scope="row">MELI<small>MercadoLibre (CEDEAR)</small></th><td>35</td><td>21.880,00</td><td class="bad">−0,8&nbsp;%</td><td class="bad">−15.730,50</td><td>9,8&nbsp;%</td></tr>
+    <tr><th scope="row">AL30<small>Bono soberano</small></th><td>4.000</td><td>58.200,00</td><td class="mut">Sin precio</td><td class="mut">—</td><td>7,1&nbsp;%</td></tr>
+   </tbody>
+  </table>
+  </div>
+  <h3>Sheet / side panel (phone drawer pattern)</h3>
+  <aside class="sheet" aria-label="Ejemplo de panel lateral">
+   <header><strong>Asistente IA</strong><button class="btn gho icon" aria-label="Cerrar panel">✕</button></header>
+   <div class="body"><p class="cap">Preguntá sobre tu cartera.</p>
+    <div class="nav"><a href="#t" class="lk">Resumen</a><a href="#t" class="lk act" aria-current="page">Asistente IA</a><a href="#t" class="lk">Gráficos</a></div></div>
+   <footer><button class="btn out">Cancelar</button><button class="btn def">Guardar</button></footer>
+  </aside>
+ </section>
+</div></section></div>
+</main></body></html>

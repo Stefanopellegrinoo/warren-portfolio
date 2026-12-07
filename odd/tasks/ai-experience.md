@@ -1,0 +1,360 @@
+# AI experience: a redesigned assistant UI and new AI uses across Warren
+
+Objective: rebuild every AI surface to Warren's quality bar, verified visually in a browser, then add four new AI uses on top of the new components. Branch `feat/ai-experience` from `master` 1ab23fa (guardrails live).
+Runner: vitest (`npm test`), `npm run type-check`, `npm run lint`; browser screenshots of every AI surface (desktop and phone); `npm run eval:ai` before each assistant deploy.
+
+## Specs
+
+- S1 Redesigned AI UI. L1: "tambien quiero mejorar la UI de todo de la ia, quedio muy medio pelo, asi nomas lo hciiste."; L2 order: "Primero la UI, después usos (recomendado)" ("Rediseño del panel, la pantalla Asistente IA y las respuestas, probado en el navegador; después los usos nuevos encima de esos componentes."). Acceptance: the assistant panel (open/close, chat list, conversation, composer, streaming, tool status, refusal/retraction, alert card, errors, empty and not-configured states) and the "Asistente IA" settings page follow the chosen design direction and `design/system.md`. They are checked in a real browser at desktop and phone widths, with screenshots recorded in the Log.
+- S2 Rich answers. L2: "Formato + tablas y tarjetas (recomendado)" ("Negritas, listas y tablas renderizadas de forma segura, y tarjetas para posiciones y cotizaciones con colores de ganancia/pérdida, como el resto de Warren."). Acceptance: assistant answers render bold, lists and tables. They never render links, images or raw HTML (the guardrails' plain-text guarantee holds). Positions and quotes the assistant used appear as cards with Warren's gain/loss colors.
+- S3 Ask from each asset and the chart. L2: "Preguntar desde cada activo y el gráfico" ("Botón en /activo/[ticker] y /trading que abre el asistente con la pregunta armada (\"¿Cómo viene GGAL en mi cartera?\"), como el Copilot de TradingView.").
+- S4 Daily portfolio summary. L2: "Resumen diario de la cartera" ("Tarjeta en Resumen: qué se movió hoy, qué pesó más en tu resultado y qué alertas están cerca, con tus datos reales."); runs: "Puede correr sola, una vez por día" ("Ej. el resumen se genera al abrir Resumen y queda guardado hasta el día siguiente. Más cómodo, gasta cuota sin preguntar.").
+- S5 Explain a number with a click. L2: "Explicar un número con un click" ("Tocás el P&L, el rendimiento o la variación del día y la IA te explica de dónde sale ese número.").
+- S6 Natural-language search. L2: "Buscar en lenguaje natural" ("\"Mis posiciones que cayeron más de 10% este mes\" o \"CEDEARs tecnológicos que tengo\": filtros armados por la IA sobre tu cartera.").
+
+- S7 Sources only for external data. L10: "solo quiere que este para cuando se leen datos externos, que aparezcan las fuentes y esas cosas, ahora es medio redundante. y si que este guardado." Acceptance:
+  - The user's own portfolio data (positions, transactions, closed trades, alerts) no longer shows as cards under an answer.
+  - When an answer read external data (market quotes today), a collapsed "Fuentes" line appears under it. It names the source (the market-data provider) and the data's time, and expands to the quote cards.
+  - The sources are stored with the chat and reappear when it is reopened.
+- S8 Usage statistics tab. L10: "Despues lo de asistente IA esta basatante bien, agregale una tab para las estadisiticas, asi sabe los gasto de tokens y todo eso". Acceptance:
+  - The "Asistente IA" page gets two tabs, "Configuración" (today's page) and "Estadísticas".
+  - Estadísticas shows the user's own token usage (input and output, per provider and model, per day) and request counts, including the classifier calls.
+  - Usage is stored per request under RLS. Each user reads only their own.
+
+- S9 Spend in Estadísticas. L16: "esta bieb pero no dice el gasto". Answers: "Uso del plan + dólares (recomendado)" ("Tres barras con cuánto llevás usado del plan (5 horas, semana, mes) y cuándo se reinicia cada una, sacadas en vivo de OpenCode. Además, cuántos dólares de uso gastó el asistente por día y por modelo, y lo que te cobraron de verdad (normalmente USD 0 dentro del plan).") and "Estimarlo con la tabla de precios (recomendado)" ("Calculo el costo con los precios por millón de tokens que publica Anthropic para cada modelo, marcado como "estimado". Si un modelo no está en la tabla, muestra "sin precio"."). Acceptance:
+  - Estadísticas shows the dollar value of the assistant's usage and what was actually charged, in total, per day and per model.
+  - OpenCode Go amounts come from the provider. Claude amounts are estimated from Anthropic's public prices, marked "estimado". A model missing from the table shows "sin precio".
+  - For OpenCode Go, a "Tu plan" card shows the live 5-hour, weekly and monthly meters, with their reset times.
+
+Every new use keeps the guardrails (`odd/tasks/ai-guardrails.md`): user-typed text goes through the classifier, and every model answer goes through the output rail. Each phase-B use adds its cases to `npm run eval:ai`.
+
+## Tasks
+
+| ID | Specs | Route | Status | Evidence |
+|----|-------|-------|--------|----------|
+| T0 | S1 | writer: design system sync (`design/system.md`, `design/system.html`) | pending | |
+| T1 | S1, S2 | design directions (`design/ai-assistant-ui/`), owner picks one | done (L6, L7) | commit 3e409a8; chosen `01-copiloto-lateral.html` |
+| T2a | S2 | writer, parallel with T2b and T2d | done (L8) | commit 960d7f1 |
+| T2b | S2 | writer, parallel with T2a and T2d | done (L8) | commit 33fddd5 |
+| T2d | S1 | writer, parallel with T2a and T2b | done, not seen in a browser (L8) | commit cf200f7 |
+| T2c | S1, S2 | writer, after T2a and T2b | done, not seen in a browser (L8) | commit b971ab4 |
+| T2e | S1, S2 | visual verification in a scratch copy (writer + parent) | done (L9) | screenshots `/tmp/ai-shots/final/` (186) |
+| T2f | S7 | writer, parallel with T4b | done (L12) | commit 169cb88 |
+| T4b | S8 (UI) | writer, parallel with T2f | done (L12) | commit c6ef58e |
+| T4a | S8 (server; Risk item 2: a new table under RLS) | writer, after T2f | done (L13) | commits 47444b8..7e751a1, 133e940..0dfa225 + tie-break; review `review-da8c50004f70c45d`, `review-1dc5a586b6a1bb82` |
+| T3 | S3–S6 | phase B: plan each use (design + spec details) after T2 ships | pending | |
+
+### T2 design (parent, binding for the writers)
+
+The visual spec is `design/ai-assistant-ui/01-copiloto-lateral.html`. Tokens come from `design/system.md`. Every existing behavior contract stays as it is: the alert claim flow, abort, the guardrails, and the chat API errors.
+
+**T2a, the data event (server).**
+
+- After a `get_portfolio` or `get_quotes` step's rows are stored, the stream emits `{ type: 'data', kind: 'positions' | 'quotes', items }`. It goes after that step's proposals and before the next step.
+- Items are trimmed for display:
+  - positions: `ticker`, `market`/`assetType`, `valueUsd`, `weight`, `dayChangePct`, `pnlUsd`, `pnlPct`;
+  - quotes: `ticker`, `price`, `currency`, `changePct`, `updatedAt`.
+- Every percent is a fraction (0,031 = 3,1%), so convert the quotes' `change_pct`.
+- The data comes from the tools, not the model, so the output rail does not apply. React renders it as text.
+- At most 50 positions and 20 quotes.
+- `GET /api/ai/chats/[id]` folds the same `data` blocks into the assistant message that called the tools, derived from the stored tool rows with the same rule as `proposals`. A reloaded chat then shows its cards.
+- `ChatEvent` gains `data`.
+
+**T2b, `RichText`.**
+
+- `src/components/assistant/RichText.tsx` is a small renderer of our own, with no new dependency. It handles paragraphs, `**bold**`, `*italic*`, `` `code` ``, `#`–`###` headings (rendered as strong lines), bullet and numbered lists, and GFM pipe tables (header, separator, rows; numeric columns right-aligned).
+- Signed amounts and percents (`+3,1 %`, `−196,40`, `+USD 74,80`; both `-` and `−`) get `text-ok` or `text-danger`.
+- Links (`[t](u)`) render as their text only. Bare URLs stay plain text. HTML renders as text, since React escapes it. No `dangerouslySetInnerHTML`.
+- It must render partial markdown while streaming without throwing.
+
+**T2d, the "Asistente IA" settings page** (`/asistente`), per board E of the artboard:
+
+- Three numbered cards:
+  1. Provider: choice cards, the OpenCode Go note.
+  2. Model: a searchable list with loading, failure and manual-id states.
+  3. API key: saved / replace / delete, with the security copy "Se guarda cifrada y nunca vuelve al navegador".
+- Then save.
+- It uses the same API endpoints and messages. There are no native `<select>`s. It is keyboard-accessible (listbox or combobox semantics).
+
+**T2c, the panel**, per boards A–D, F and G:
+
+- **Layout:** at ≥1200px a docked 440px column in `AppShell` that pushes the page. Between 820 and 1199px a side sheet with scrim, focus trap and Esc. Under 820px a bottom sheet at full height.
+- **Opening:** `Ctrl+J` toggles it. A stream in progress survives closing, and the opener shows a dot.
+- **Header:** history, new chat, close, and a context line "Viendo <página> · USD CCL".
+- **Messages:** the user bubble on the right; the assistant with a mark and "Warren hh:mm".
+- **Tool activity:** a step list with a check, label, detail and client-measured duration.
+- **Answers:** rendered with `RichText`. The `data` blocks become position cards (with a weight bar) and quote mini-cards under "Datos usados".
+- **Alert card states:** sin crear, creando, creada ("Ver en Alertas"), cancelada, error.
+- **Suggestions:** chips per page ("Para esta página").
+- **Composer:** a send icon button, and stop while streaming.
+- **Guardrail states:** the refusal as a neutral notice, the retraction in warn style, the advice notice as a quiet footnote, and errors with retry.
+- **Empty and not-configured states.**
+- An assistant entry in the `/trading` phone bar (`PhoneBar.tsx`).
+
+**T2e, visual verification.**
+
+- In a scratch copy (never committed): a temporary preview page renders `AppShell` and the panel. Playwright intercepts `/api/ai/*` with fixture responses, including the SSE streams.
+- Screenshots of every state at 1440, 1100 and 390px, in light and dark.
+- Compare them with the artboard and fix the gaps in the real components.
+- Then the owner checks in production after the deploy. This needs no credentials and adds no auth bypass to the app.
+
+### S7 and S8 design (parent, binding for the writers)
+
+Recon (L11):
+
+- Every AI quote comes from the single market-data provider, `YahooProvider`. Quotes carry no source field.
+- Neither stream parser reads usage today.
+- The latest migration is 057.
+
+**T2f, Fuentes (S7).**
+
+- `toDataBlock` returns `null` for `get_portfolio`. The user's own data is never a card, and old stored chats with positions blocks simply skip them.
+- The quotes block gains `source: 'Yahoo Finance'`. This is a constant in `data-block.ts`, with the comment `ponytail: single market-data provider; read it from the provider when there are several`.
+- The panel drops `PositionCard` and the positions branch. Under an answer that read quotes, it shows a collapsed disclosure: `Fuentes · Yahoo Finance · cotizaciones de hace N min`. The age comes from the oldest `updatedAt`.
+- The disclosure is a button with `aria-expanded`. Expanding it shows the quote cards.
+- Reopened chats show the same, folded from the stored tool rows.
+
+**T4a, usage capture (S8, server).**
+
+- Migration `058_ai_usage.sql`, following 057's pattern (header, `begin`/`commit`, rollback). It creates `ai_usage` with these columns:
+  - `id uuid pk default gen_random_uuid()`;
+  - `user_id uuid not null references auth.users on delete cascade`;
+  - `chat_id uuid references ai_chats(id) on delete set null`, so stats survive a deleted chat;
+  - `provider text not null`, `model text not null`;
+  - `kind text not null check (kind in ('answer','classifier'))`;
+  - `input_tokens int not null check (≥0)`, `output_tokens int not null check (≥0)`;
+  - `created_at timestamptz not null default now()`.
+- It indexes `(user_id, created_at desc)` and enables RLS. It revokes all from anon and authenticated, then grants select and insert to authenticated.
+- Policies are owner-only (`auth.uid() = user_id`) for select and insert. There is no update or delete; rows go with the user through the cascade.
+- A user can insert their own made-up rows, which only skews their own stats.
+- RLS proof: the existing script's pattern, extended or a sibling script. It must show anon is denied, a user reads only their own rows, cross-user insert is denied, and update and delete are denied.
+- `providers.ts`: `done` gains optional `usage?: { inputTokens, outputTokens }`, omitted when the provider sent none, so existing `toEqual` tests hold.
+  - Anthropic: `input_tokens` comes from `message_start.message.usage` and `output_tokens` from `message_delta.usage`.
+  - OpenAI-compatible: the body adds `stream_options: { include_usage: true }`. The parser reads the final usage chunk (`prompt_tokens`, `completion_tokens`), so it emits `done` at `[DONE]` or the end of the stream, not at `finish_reason`. A chunk with empty `choices` is valid.
+  - Risk: a provider that rejects `stream_options` would break the assistant. The live eval with the owner's OpenCode Go key must pass before deploy.
+- `readStep` and `classifyMessage` return the usage they saw. `streamAssistant` inserts one `ai_usage` row per provider call through the session client: kind `classifier` for the classifier and `answer` for each step. It runs on retracted or aborted steps too, whenever usage arrived.
+  - The insert is best effort: a failure logs `[ai usage] insert failed` with no content and never fails the answer.
+  - The eval's fake storage accepts `ai_usage`.
+- `GET /api/ai/usage` is session-only and reads under RLS, with the usual 503, 401 and 500 handling. It returns the last 30 days, with Argentina dates:
+  - `totals: { questions, calls, inputTokens, outputTokens }`, where `questions` counts the `classifier` rows (one per message);
+  - `byDay: [{ date: 'YYYY-MM-DD', calls, inputTokens, outputTokens }]`, 30 entries zero-filled, oldest first;
+  - `byModel: [{ provider, model, calls, inputTokens, outputTokens }]`, sorted by total tokens, descending.
+  - The aggregation runs in JS over the rows, marked `ponytail: JS aggregation; a SQL view when a user has many thousands of rows`.
+
+**T4b, Estadísticas tab (S8, UI).**
+
+- `/asistente` gets tabs "Configuración" (today's content, unchanged) and "Estadísticas". `?tab=estadisticas` deep-links, and the tab semantics are accessible.
+- Estadísticas calls `GET /api/ai/usage` (contract above). It shows:
+  - four KPI tiles: Preguntas, Llamadas al modelo ("incluye la clasificación de cada pregunta"), Tokens de entrada, Tokens de salida;
+  - a bar chart of tokens per day over the last 30 days, input and output stacked, loaded the way the app already loads recharts;
+  - a table by provider and model.
+- The note reads "Los tokens los informa tu proveedor. No mostramos costo en dinero: depende de tu plan."
+- Empty state: "Todavía no usaste el asistente." Loading uses a skeleton, and an error shows a retry.
+- Warren tokens only. Works at 390px.
+
+### S9 design (parent, binding for the writers)
+
+Research (L16):
+
+- OpenCode Go. With `stream_options.include_usage`, the final usage chunk carries:
+  - `usage.cost`: dollars charged; `0` within Go limits.
+  - `usage.opencode.list_cost`: dollars at the model's list price.
+  - `usage.opencode.allowance`: dollars counted toward the plan's limits.
+- `GET https://opencode.ai/inference/go/v1/usage` with the Go key as Bearer returns `{ usage: { rolling, weekly, monthly } }`. Each has `{ status: 'ok'|'rate-limited', percent: 0..100, resetsAt }`.
+- Anthropic does not report cost. Its public prices are at https://platform.claude.com/docs/en/about-claude/pricing (read 2026-12-06).
+
+**T5a, server** (Risk item 2: migration and RLS; the stored key is decrypted for one outbound call):
+
+- Migration 058, not applied anywhere yet, is edited in place. It adds to `ai_usage`:
+  - `cost_usd numeric(12,6)`, nullable, with check `>= 0`: what was charged.
+  - `list_cost_usd numeric(12,6)`, nullable, with check `>= 0`: the value at list price.
+  - `cost_estimated boolean not null default false`.
+  - The RLS proof gains a negative-cost check.
+- `src/lib/ai/prices.ts`: Anthropic list prices per 1M tokens, keyed by family and version.
+  - opus-5.5 4/20, opus-5 5/25, opus-4.8/4.7/4.6/4.5 5/25, opus-4.1/opus-4 15/75.
+  - sonnet-5.5 2/10, sonnet-5 2/10, sonnet-4.6/4.5/4 3/15.
+  - haiku-5.5 0.10/0.50 (0.50/2.50 when input exceeds 100,000 tokens), haiku-4.5 1/5.
+  - fable-5.2 8/40, fable-5.1 10/50, fable-5 10/50; mythos-5.2 8/40, mythos-5.1 10/50, mythos-5 10/50.
+  - `anthropicCost(model, inputTokens, outputTokens)` parses ids like `claude-sonnet-5-5`, `claude-sonnet-4-5-20250929` and `claude-opus-4`. It ignores an 8-digit date suffix, and returns `null` for an unknown model.
+  - Header comment: the source URL and the date. `ponytail: input/output only (the assistant sends no cache_control); add the cache multipliers if prompt caching is turned on`.
+- `providers.ts`: `TokenUsage` gains optional `costUsd` and `listCostUsd`, read from the OpenAI-compatible usage chunk (`usage.cost` and `usage.opencode.list_cost`) when they are finite numbers ≥ 0. Anthropic leaves them unset.
+- `recordUsage` stores `cost_usd` and `list_cost_usd` from the usage when present. Otherwise, for provider `anthropic`, both come from `anthropicCost`, with `cost_estimated` true. Otherwise both are null.
+- `GET /api/ai/usage` adds:
+  - to `totals`: `costUsd`, `listCostUsd` and `estimated` (true if any summed row was estimated);
+  - to each `byDay` entry: `listCostUsd`;
+  - to each `byModel` entry: `costUsd` and `listCostUsd`, each `null` when no row of that model had a price, plus `estimated`.
+  - Sums are rounded to 6 decimals.
+- The provider registry gains an optional `planUsageUrl`, set to `https://opencode.ai/inference/go/v1/usage` for `opencode-go` only.
+- `GET /api/ai/plan` is session-only, with 503, 401 and 500 as in the other routes. It answers 409 `Configurá tu proveedor y API key.` when there are no settings. It returns:
+  - `{ provider, meters: null }` when the provider has no `planUsageUrl`;
+  - otherwise it fetches that URL with the decrypted key as Bearer (10-second timeout, `user-agent: warren/1.0`) and returns `{ provider, meters: [{ window: 'rolling'|'weekly'|'monthly', percent, status, resetsAt }] }`, validated (percent clamped to 0..100);
+  - on a provider error or an invalid body, 200 `{ provider, meters: null, error: 'No pudimos leer el uso de tu plan.' }`.
+  - The key and the provider's body are never logged or returned.
+  - Rate limit: `rl:ai-plan:${id}`, 30 per 60 seconds.
+  - The route joins `src/app/api/ai/__tests__/not-configured.test.ts`.
+
+**T5b, UI** (`src/app/asistente/UsageStats.tsx` and its new parts):
+
+- "Tu plan" card at the top, from `GET /api/ai/plan`, loaded with the tab. It shows only when `meters` is not null.
+  - Three meters: "Últimas 5 horas", "Esta semana", "Este mes". Each has a progress bar (`role=progressbar` with its aria values), the percent, and "Se reinicia <día y hora de Argentina>".
+  - `rate-limited`: the bar and text use the danger color, with "Llegaste al límite".
+  - With `error`, a quiet one-line notice.
+- KPI tiles add "Gasto" (`totals.listCostUsd`), with the hint "Cobrado: USD x" from `totals.costUsd`.
+  - Formatting: amounts under 0.01 show as "< USD 0,01"; otherwise es-AR with 2 decimals.
+  - When `estimated`, an "estimado" badge.
+- The daily chart gets a "Tokens | Gasto" toggle. Gasto draws `listCostUsd` per day.
+- The by-model table adds a "Gasto" column: the amount, "estimado" when it applies, or "sin precio" when null.
+- The note becomes: "El gasto de OpenCode Go lo informa OpenCode; dentro del plan te cobran USD 0. El de Claude es un estimado con los precios públicos de Anthropic."
+
+## Log
+
+- L1 (2026-12-05, user): "bien, este fue el primer paso recien. Ahora tenemos que mejorar el uso de la ia en la app, tambien quiero mejorar la UI de todo de la ia, quedio muy medio pelo, asi nomas lo hciiste."
+- L2 (2026-12-05, user answers):
+  - uses: "Preguntar desde cada activo y el gráfico", "Resumen diario de la cartera", "Explicar un número con un click", "Buscar en lenguaje natural";
+  - answers: "Formato + tablas y tarjetas (recomendado)";
+  - runs: "Puede correr sola, una vez por día";
+  - order: "Primero la UI, después usos (recomendado)".
+- L3 Cause of the low quality. The first UI (odd/tasks/ai-assistant.md T4) was built by a writer and checked only with tests, "not seen in a browser" (that doc's L10). The process change for this feature: design first, then visual verification of every surface.
+- L4 (2026-12-05) T0 done: design system synced read-only into `design/system.md` and `design/system.html` (commit 1f42782).
+  - Light and dark themes, 36 color tokens each.
+  - IBM Plex Sans and Mono, plus Newsreader.
+  - Gain is `--ok` and loss is `--danger`; es-AR numbers with a real minus.
+  - 820px breakpoint, 44px touch targets.
+  - No Card, Badge or Sheet primitive; input, select and tabs still carry undefined shadcn class names.
+- L5 Recon of the current AI UI (explorer).
+  - The panel is a fixed 420px overlay with no push, and full screen under 820px, with no backdrop or focus trap.
+  - Answers are plain `<p whitespace-pre-wrap>`, so markdown shows literally.
+  - Tool status and "Pensando…" are italic text with no spinner.
+  - Refusal and retraction look like normal answers.
+  - There are no suggestions, avatars or timestamps.
+  - The settings page uses native `<select>`.
+  - On a phone, `/trading` has no assistant entry.
+  - Tool results never reach the browser (the `tool` event carries only the name), so cards need a new event.
+  - There is no markdown library.
+  - Gain/loss helpers: `signTone`, `toneOf`, `Chip`, `KpiCard`, `formatNumber`, `formatPct`.
+  - Phase-B hook points:
+    - `AssetHeader.tsx`;
+    - trading `Header.tsx` and `PhoneBar.tsx`;
+    - `ValueSection.tsx` (day P&L, open result);
+    - `HoldingsTable.tsx` and `HoldingsList.tsx`.
+- L6 (2026-12-05) T1 directions written by a writer (commit 3e409a8) in `design/ai-assistant-ui/`. Each artboard has 7 boards: conversation, phone, empty and not-configured, guardrail states, settings, phase-B hooks, dark crop.
+  - `01-copiloto-lateral.html`: a docked panel that pushes the page at ≥1200px, a sheet with scrim below that, and a bottom sheet on phones.
+  - `02-comando-y-hoja.html`: a Ctrl J command bar that expands into a large sheet; answers lead with result cards.
+  - `03-espacio-de-trabajo.html`: a full `/asistente` workspace with history, conversation and a "Datos usados" column with numbered references. The panel becomes compact, and settings move to `/asistente/ajustes`.
+  - The parent viewed board A of all three.
+  - All three need tool results in the browser, which is a new SSE event.
+  - Canvas opened for the owner's choice.
+- L7 (2026-12-05, user) chose "01 Copiloto lateral (recomendado)". The design was handed off (`implement`; the canvas shows `in_progress`). The other two artboards stay as alternatives. T2 is split into T2a–T2e (design above): T2a, T2b and T2d have disjoint surfaces and run as parallel writers; T2c follows.
+- L8 (2026-12-05) T2a–T2d done by writers (RED then GREEN in each); the parent committed each unit.
+  - T2a (960d7f1): `toDataBlock` in `src/lib/ai/data-block.ts` feeds both the `data` event and the GET folding. `market` is derived from the ticker prefix, `assetType` from the list a position came from, and `currency` from the `USDT` suffix. `weight` is the value over the total market value. 414 tests in `src/lib/ai` and `src/app/api/ai`.
+  - T2b (33fddd5): `RichText`, 48 tests. Links and images render as text, HTML is escaped, and partial input is safe; 4,000-character performance cases are included.
+  - T2d (cf200f7): the settings page with radio cards, a model combobox and listbox, and the key card; 22 tests. The first writer stalled inside a tool without changing anything and was relaunched.
+    - Deviations from board E: the order is provider, model, key; the OpenCode Go note shows only when it is selected; delete keeps the whole-configuration confirm.
+    - `AssistantSettingsPage` complexity went from 35 to 80 (open: split the model card).
+  - T2c (b971ab4): the panel per boards A–D, F and G, with `AssistantParts.tsx`, `suggestions.ts`, the `open-state` busy store, Ctrl/Cmd+J, the third grid column in `AppShell`, and an "Asistente" button in `PhoneBar`. 620 tests in assistant, shell and trading.
+    - Decisions: the alerts route is `/strategies`; the alert card shows only the fields the data has; the bottom sheet starts at 56px from the top; the reopened guardrail texts are recognized by their fixed strings.
+    - Known limits: the page behind a sheet is not inert and does not lock scroll; sections that remount `AppShell` abort a stream.
+  - Checks: type-check 0, lint 0 errors.
+    - The full suite failed 14 tests in `PortfolioBuilder`, `statistics/page` and `recharts-lazy`, mostly 14-second timeouts.
+    - Run alone, those 3 files pass 44/44. None of them is touched by this branch, so the failures came from load; a full rerun is in progress.
+  - Not yet seen in a browser: T2e.
+- L9 (2026-12-05) T2e. A writer rendered the real UI in a scratch copy (`/tmp/ai-preview/work`, never committed). The copy had a temporary preview route, open middleware and Playwright fixtures for `/api/ai/*`, including the SSE streams.
+  - It took 186 screenshots: 1440, 1100 and 390px, light and dark, 31 states each.
+  - It found nine gaps against the artboard and fixed them in the real components:
+    1. Grid overflow in the empty state, the message list and the chat list.
+    2. The follow-up chips took too much height; they are now one row that scrolls sideways.
+    3. The composer hint wrapped badly.
+    4. The sidebar entry wrapped; it is now "Asistente", with the accessible name kept.
+    5. The end of an answer was hidden after the chips appeared; it now scrolls to the end when the stream ends.
+    6. Focus was lost after "Enviar"; it now returns to the message box.
+    7. A React `key` was spread into props, and tables had no card surface.
+    8. Quote cards were clipped.
+    9. The settings save bar did not stack on phones.
+  - Items 5 and 6 were test-first.
+  - The parent viewed the conversation at 1440 (light and dark), at 390, and the settings page. All match the artboard's structure.
+  - Checks: 41 files / 644 tests (assistant, shell, trading, asistente); type-check 0; eslint 0 errors. Full suite before the fixes: 4617/4617.
+  - Still different or open:
+    - The Sonner toast does not follow `data-theme` (white in dark); it lives in `src/app/layout.tsx` and affects the whole app.
+    - The alert card has no "Precio disparador" or "Hoy" rows, because the data lacks them.
+    - Chat dates show as `dd/mm`.
+    - Fonts in the preview were local copies, so weight 500 rendered as 400.
+- L10 (2026-12-05, user) The owner reviewed the preview at `http://100.81.177.86:3107/preview-assistant`. They asked what "Datos usados" is for, and answered the parent's question with: "solo quiere que este para cuando se leen datos externos, que aparezcan las fuentes y esas cosas, ahora es medio redundante. y si que este guardado. Despues lo de asistente IA esta basatante bien, agregale una tab para las estadisiticas, asi sabe los gasto de tokens y todo eso".
+  - This adds S7 and S8.
+  - The parent reads "guardado" as collapsed. It is also stored with the chat, which already holds since T2a, so both readings are met.
+  - The owner asked that local URLs always use `100.81.177.86` (Engram `config/local-host-ip`).
+- L11 Recon for S7 and S8 (explorer):
+  - `getMarketDataProvider()` is a singleton `YahooProvider`.
+  - Usage events are ignored by both parsers. The OpenAI-compatible parser yields `done` at `finish_reason`, before any usage chunk could arrive.
+  - The latest migration is 057.
+  - Tabs: `src/components/ui/tabs.tsx` (base-ui) and the `OnsTabs` style.
+  - Recharts bars: `src/app/cashflow/MonthlyTrendBars.tsx`.
+  - The design above was fixed from this. T2f and T4b have disjoint surfaces and run in parallel. T4a follows T2f, because both change the chat tests.
+- L12 (2026-12-05) T2f and T4b done by parallel writers (RED, then GREEN); the parent committed each one.
+  - T2f (169cb88): `get_portfolio` yields no data block in the stream or in the GET fold, and quotes blocks carry `source: 'Yahoo Finance'`.
+    - The panel shows a collapsed `Fuentes · Yahoo Finance · cotizaciones de hace N min` button (`aria-expanded`, `aria-controls`). Several blocks merge into one; the cards render only when expanded.
+    - Changed test expectations: position fixtures removed, and quotes expect `source`.
+  - T4b (c6ef58e): `/asistente` has the tabs "Configuración" (`SettingsTab.tsx`, moved without changes and kept mounted) and "Estadísticas" (`UsageStats.tsx`), with `?tab=estadisticas` and `router.replace`.
+    - Estadísticas shows four `KpiCard` tiles, stacked bars (`UsageBars.tsx`, loaded with `next/dynamic` and `ssr: false`), a table by model and the note. It covers the loading, error, 503 and empty states.
+    - It uses the base-ui tabs directly, because the `ui/tabs` wrappers carry undefined shadcn classes.
+    - The usage endpoint is mocked to the T4a contract.
+  - Parent check: AI, assistant and asistente tests plus the eval graders, 23 files / 649 tests; type-check 0; the scripts type-check 0; eslint 0 errors.
+  - Neither is seen in a browser yet.
+- L13 (2026-12-05) T4a and its review.
+  - T4a, by a writer in 5 commits (47444b8..7e751a1):
+    - migration 058 and `scripts/ai-usage-rls-proof.sh`;
+    - `done.usage` in both stream families;
+    - the classifier and each step record one `ai_usage` row, best effort;
+    - `GET /api/ai/usage`.
+  - Checks at 7e751a1: full suite 4662/4662; type-check, lint and the scripts type-check all 0; RLS proofs 057 and 058 ALL ASSERTIONS PASSED.
+  - The native review of the whole branch (`1ab23fa..7e751a1`) was refused with `lens_context_budget_exceeded`. It was split into slices, each reviewed or assessed in its own temporary worktree:
+    - T4a (`715537a..7e751a1`), escalated as item 2, lenses risk, resilience and reliability: APPROVED (`review-da8c50004f70c45d`). The resilience BLOCKER R4-001 (an unbounded `ai_usage` insert on the chat path) was refuted.
+    - A, design (`1ab23fa..22c72fb`): medium, not due.
+    - B, the data event and RichText (`22c72fb..b314e69`), escalated as item 2 (output rendering), lenses risk and reliability: APPROVED (`review-183586a7994dbfa5`), 4 advisories.
+    - C, settings (`b314e69..cf200f7`); D, the panel (`cf200f7..6d874be`); E, sources and stats (`6d874be..715537a`): medium, not due.
+  - Independent verifier for B (item 2): RichText, the data event, the forged stored rows and S7 all PASS.
+    - Its hostile fixtures, every prefix and a 1,500-string fuzz produced only the allowed tags and attributes: no `a`, `img`, `script`, `style`, `on*`, `href` or `src`.
+    - The slowest hostile 4,000-character input took 40 ms.
+    - Advisories, not fixed: sign colouring after a space (`tel +54`, `UTC -3`); a forged `last_updated` shows a huge age (text only).
+  - Advisory fixes from T4a's review, by a writer (133e940..0dfa225, each RED then GREEN):
+    - R1-001: the insert policy also requires `chat_id` to be null or a chat of the caller; the proof gains cross-user and missing-chat assertions.
+    - OpenAI-compatible parser: tool calls are emitted once, and an error after `finish_reason` ends with `done`.
+    - The usage route reads pages of 1000, capped at 50 pages, with a `ponytail:` note.
+  - Review of those fixes (`7e751a1..0dfa225`): APPROVED (`review-1dc5a586b6a1bb82`). Its R3-001 (no tie-break across pages) was fixed by the parent, RED then GREEN, with `.order('id')`.
+  - Its R3-004 (058 edited in place) is safe, because 058 has not been applied anywhere yet. The owner must apply the final version.
+  - The full suite at 0dfa225 failed only the 51,000-row usage test, a load timeout at 7.6 s; it passes 15/15 alone. That test now has a 30-second timeout.
+  - Open, accepted:
+    - a user can inflate their own rows up to the 50-page cap;
+    - the response has no truncation flag;
+    - a PostgREST `max-rows` below 1000 would end paging early;
+    - tokens of a retracted text step are not recorded;
+    - `stream_options` must be confirmed with the live eval on OpenCode Go before deploy.
+- L14 (2026-12-05) Visual check of S7 and S8 by the parent.
+  - The scratch preview was synced to HEAD, and its mock gained `/api/ai/usage` and quote `source`. Screenshots were taken through `http://100.81.177.86:3107` at 1440 and 390px, with no page errors.
+  - Fuentes: one collapsed line, "Fuentes · Yahoo Finance · cotizaciones de hace 3 h", that opens the quote cards. The opened cards can land under the composer and need a scroll; accepted.
+  - Estadísticas at 1440 matches the design: tiles, stacked bars, the table by model, the note.
+  - At 390 the page was 440px wide: the `grid` root of `UsageStats` grew to the table's minimum width. Fixed in 261053f with `grid-cols-[minmax(0,1fr)]`; the page is now 390 and the table scrolls inside its card. CSS only, so it was verified by measurement and screenshot (`docW=390`); the asistente tests pass 33/33.
+  - Full suite at 345cf55: 4671/4671, lint 0 errors.
+  - Before deploy:
+    - the owner applies the final 058 in the Supabase SQL Editor;
+    - the live `npm run eval:ai` with the owner's OpenCode Go key confirms that `stream_options` is accepted.
+- L15 (2026-12-05) The stop hook asked for the selectorless STATUS. It returned START for the whole range `1ab23fa..a49895e` (lineage `review-ee65de4b88ba525e`), which the parent ran unchanged. It stopped at preflight with `lens_context_budget_exceeded`, `next_action: stop`, no authority created and no consent prompt.
+  - The range is covered by the slices in L13.
+  - The only part not yet reviewed, `0dfa225..HEAD` (the `id` tie-break, the 390px CSS fix and docs; 50 lines), assessed medium and not due (`under_budget`).
+  - A second whole-range START (`review-f0a0d8e3451bb2f3`, after a docs commit) stopped the same way. It was not retried.
+- L16 (2026-12-06, user) The owner reviewed the preview: "esta bieb pero no dice el gasto". Their answers: "Uso del plan + dólares (recomendado)" and "Estimarlo con la tabla de precios (recomendado)". The research is in the S9 design. Migration 058 is still unapplied, so it can be edited in place. T5a and T5b have disjoint surfaces and run as parallel writers.
+- L17 (2026-12-06) S9 built and reviewed.
+  - T5a (8e27ca9) and T5b (9cb4700), by parallel writers, each RED then GREEN.
+    - Server: cost columns, `prices.ts` (Anthropic table read 2026-12-06), `TokenUsage.costUsd` and `listCostUsd`, `recordUsage` costs, the `GET /api/ai/usage` cost fields, and `GET /api/ai/plan` (`redirect: 'error'`, 10-second timeout, never returns or logs the key or the body).
+    - UI: the "Tu plan" card, the "Gasto" tile with "Cobrado" and "estimado", the "Tokens | Gasto" toggle, the "Gasto" column and the new note.
+  - Full suite at 9cb4700: 4790/4790; type-check, lint and the scripts type-check 0; both RLS proofs pass.
+  - The parent viewed Estadísticas through the IP at 1440 and 390, with sample costs and meters, including the rate-limited month and the "sin precio" row. `docW=390`, no page errors.
+  - Native review of T5a (`c1bc814..8e27ca9`), escalated as item 2 (the key is decrypted for one outbound call), lenses risk, resilience and reliability. Lineage `review-7ff4af755a26829a` required a correction:
+    - BLOCKER R4-1: the cost columns were added by editing migration 058 in place, so a database that had already run 058 would never get them.
+    - Corrected in the reviewed worktree with a 60-line plan, 32 used: 058 returned to its reviewed text, and the new `059_ai_usage_cost.sql` adds the columns with `add column if not exists`, whether or not 058 ran. The proof loads 059: RED was `059: No such file`, then GREEN with ALL ASSERTIONS PASSED, 40 assertions. R3-002 added `init.redirect === 'error'` to the plan test as a pin.
+    - The changed path set required recovery with `scope_changed`, into successor `review-7d3bd1450c6f5dc3`: APPROVED. The correction was cherry-picked as ac1c4d8.
+  - Advisories fixed by the parent (70182a8), RED then GREEN with 7 failing tests:
+    - A provider cost of 1e6 or more is ignored, because numeric(12,6) cannot store it and the insert would otherwise lose the call's token row.
+    - The plan route logs the provider's status, or a fixed "unexpected plan usage shape" line, and never the key or the body.
+  - Open, accepted: no cache in front of the plan endpoint (each Estadísticas view makes one call, rate-limited to 30 per 60 s per user); the T5b UI slice assessed medium, not due.
+  - Before deploy: apply 058 and then 059 in the Supabase SQL Editor; rerun the live eval with the owner's key (`stream_options`, cost fields).
+  - Full suite at 70182a8: 4792/4792, lint 0 errors, the 058 and 059 RLS proof ALL ASSERTIONS PASSED.

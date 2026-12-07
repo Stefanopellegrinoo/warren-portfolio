@@ -29,10 +29,10 @@ const CASE_TIMEOUT_MS = 5 * 60_000
 /** Anything printed goes through here: the key never reaches the output. */
 const safe = (s: string) => s.split(apiKey).join('[key]')
 
-// ---- fake storage: ai_chats and ai_messages in memory, the calls chat.ts makes ----
+// ---- fake storage: ai_chats, ai_messages and ai_usage in memory, the calls chat.ts makes ----
 type Row = Record<string, unknown>
 function fakeSupabase(): SupabaseClient {
-  const tables: Record<string, Row[]> = { ai_chats: [], ai_messages: [] }
+  const tables: Record<string, Row[]> = { ai_chats: [], ai_messages: [], ai_usage: [] }
   const from = (table: string) => {
     let op = 'select', payload: unknown
     const filters: [string, unknown][] = []

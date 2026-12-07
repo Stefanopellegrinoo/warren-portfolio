@@ -3,7 +3,7 @@
 // proposal stream in the contract's event order, every step is persisted with the session client (RLS), the
 // history is rebuilt from the stored rows, the loop is bounded, and the API key never leaves the server.
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
-import type { ChatMessage, StreamEvent, ToolCall } from '../types'
+import type { ChatMessage, StreamEvent, TokenUsage, ToolCall } from '../types'
 import { argentinaDate } from '@/lib/utils'
 
 const mockStreamChat = vi.fn()
@@ -582,7 +582,8 @@ describe('the tool loop', () => {
     mockExecuteTool.mockResolvedValue([{ ticker: 'GGAL', price: 7.1 }])
     script([text('Miro. '), call('t1'), done('tool_use')], [text('GGAL: 7,1 USD.'), done()])
     const events = await run({ supabase: db })
-    expect(events.map(e => e.type)).toEqual(['chat', 'text', 'tool', 'text', 'done'])
+    // The quote row also becomes a card block (T2a), right after the step's rows are stored.
+    expect(events.map(e => e.type)).toEqual(['chat', 'text', 'tool', 'data', 'text', 'done'])
     expect(events[2]).toEqual({ type: 'tool', name: 'get_quotes' })
     expect(mockExecuteTool).toHaveBeenCalledWith('get_quotes', { tickers: ['GGAL'] }, { supabase: db, userId: USER })
     expect(modelCalls).toHaveLength(2)
@@ -697,6 +698,95 @@ describe('the tool loop', () => {
     expect(events.map(e => e.type)).toEqual(['chat', 'tool', 'text', 'done'])
     expect(messages()[2].content).toEqual({ toolCallId: 'p1', name: 'propose_price_alert', result: { valid: false, error: 'El valor debe ser positivo.' } })
     expect((modelCalls[1].messages as ChatMessage[]).at(-1)).toMatchObject({ role: 'tool', content: JSON.stringify({ valid: false, error: 'El valor debe ser positivo.' }) })
+  })
+
+  describe('the data event (the quotes an answer read, with their source)', () => {
+    const QUOTES = [{ ticker: 'GGAL', price: 7.5, change: 0.06, change_pct: 0.8, last_updated: '2026-12-05T15:00:00.000Z', extended: null }]
+    const PORTFOLIO = { positions: [{ ticker: 'BCBA:GGAL', quantity: 10, avg_cost: 5, total_invested: 50, market_value: 60, pnl: 10, pnl_pct: 0.2, day_change_pct: 0.031 }], onPositions: [], summary: { total_market_value: 120 } }
+    const QUOTE_ITEM = { ticker: 'GGAL', price: 7.5, currency: 'USD', changePct: 0.008, updatedAt: '2026-12-05T15:00:00.000Z' }
+
+    it('get_quotes: emits data quotes with the trimmed items (percent as a fraction) after the tool event and before the next step', async () => {
+      mockExecuteTool.mockResolvedValue(QUOTES)
+      script([call('q1'), done('tool_use')], [text('GGAL vale 7,5.'), done()])
+      const events = await run()
+      expect(events).toEqual([
+        expect.objectContaining({ type: 'chat' }),
+        { type: 'tool', name: 'get_quotes' },
+        { type: 'data', kind: 'quotes', source: 'Yahoo Finance', items: [QUOTE_ITEM] },
+        { type: 'text', text: 'GGAL vale 7,5.' },
+        { type: 'done' },
+      ])
+    })
+
+    it("get_portfolio: emits no data (the user's own data is never a card), but the stored row keeps the full result", async () => {
+      mockExecuteTool.mockResolvedValue(PORTFOLIO)
+      script([call('c1', 'get_portfolio', {}), done('tool_use')], [text('Listo'), done()])
+      const events = await run()
+      expect(events.map(e => e.type)).toEqual(['chat', 'tool', 'text', 'done'])
+      expect(messages()[2].content).toEqual({ toolCallId: 'c1', name: 'get_portfolio', result: PORTFOLIO })
+    })
+
+    it("goes after the step's proposals and only once the step's rows are stored; the stored row keeps the full result", async () => {
+      const alert = { ticker: 'GGAL', type: 'price', name: 'GGAL', operator: 'crosses_down', value: 6.5, color: null }
+      mockExecuteTool.mockImplementation(async (name: string) => (name === 'get_quotes' ? QUOTES : { valid: true, alert }))
+      script([call('q1'), call('p1', 'propose_price_alert'), done('tool_use')], [text('Listo'), done()])
+      const seen: { type: string; stored: boolean }[] = []
+      for await (const e of streamAssistant({ supabase: makeDb() as never, userId: USER, chat: null, message: 'x', settings: SETTINGS, signal: new AbortController().signal } as never)) {
+        const ev = e as ChatEvent
+        seen.push({ type: ev.type, stored: rowsOf('ai_messages').some(r => r.role === 'tool' && (r.content as Row).name === 'get_quotes') })
+      }
+      expect(seen.map(s => s.type)).toEqual(['chat', 'tool', 'tool', 'alert_proposal', 'data', 'text', 'done'])
+      expect(seen.find(s => s.type === 'data')?.stored).toBe(true)
+      expect(messages()[2].content).toEqual({ toolCallId: 'q1', name: 'get_quotes', result: QUOTES })
+    })
+
+    it('emits one data event per tool call that has a card, in call order, and none for the rest (portfolio included)', async () => {
+      mockExecuteTool.mockImplementation(async (name: string) => (name === 'get_quotes' ? QUOTES : name === 'get_portfolio' ? PORTFOLIO : { alerts: [] }))
+      script([call('a', 'get_portfolio', {}), call('b', 'get_price_alerts', {}), call('c'), done('tool_use')], [text('Listo'), done()])
+      const events = await run()
+      expect(events.map(e => e.type)).toEqual(['chat', 'tool', 'tool', 'tool', 'data', 'text', 'done'])
+      expect(events.filter(e => e.type === 'data').map(e => e.kind)).toEqual(['quotes'])
+    })
+
+    it.each([
+      ['a tool error', { error: 'No pude leer ese dato.' }],
+      ['quotes that are all unavailable', [{ ticker: 'GGAL', price: null, unavailable: true }]],
+    ])('emits no data for %s', async (_n, result) => {
+      mockExecuteTool.mockResolvedValue(result)
+      script([call('q1'), done('tool_use')], [text('Listo'), done()])
+      expect((await run()).map(e => e.type)).toEqual(['chat', 'tool', 'text', 'done'])
+    })
+
+    it('emits no data for a call skipped by the tool-call cap', async () => {
+      mockExecuteTool.mockResolvedValue(QUOTES)
+      script([...Array.from({ length: 13 }, (_, i) => call(`t${i}`)), done('tool_use')], [text('Listo'), done()])
+      const events = await run()
+      expect(events.filter(e => e.type === 'tool')).toHaveLength(12)
+      expect(events.filter(e => e.type === 'data')).toHaveLength(12)
+    })
+
+    it('emits no data when a proposal of the same step retracts it', async () => {
+      mockExecuteTool.mockImplementation(async (name: string) => (name === 'get_quotes' ? QUOTES : { valid: true, alert: { ticker: 'GGAL', name: '<script>x</script>' } }))
+      script([call('q1'), call('p1', 'propose_price_alert'), done('tool_use')], [text('Listo'), done()])
+      const events = await run()
+      expect(events.map(e => e.type)).toEqual(['chat', 'tool', 'tool', 'retract', 'done'])
+    })
+
+    it('emits no data on a retracted text step (no tool runs)', async () => {
+      mockExecuteTool.mockResolvedValue(QUOTES)
+      script([text('```js'), call('q1'), done('tool_use')], [text('Listo'), done()])
+      const events = await run()
+      expect(events.map(e => e.type)).not.toContain('data')
+      expect(mockExecuteTool).not.toHaveBeenCalled()
+    })
+
+    it('emits no data when storing the step fails', async () => {
+      vi.spyOn(console, 'error').mockImplementation(() => {})
+      mockExecuteTool.mockResolvedValue(QUOTES)
+      failOn = { table: 'ai_messages', op: 'insert', nth: 2 }
+      script([call('q1'), done('tool_use')], [text('Listo'), done()])
+      expect((await run()).map(e => e.type)).toEqual(['chat', 'tool', 'error'])
+    })
   })
 
   it('a valid-looking result from another tool is never a proposal', async () => {
@@ -826,6 +916,169 @@ describe('provider errors and a disconnect', () => {
     const events = await run()
     expect(events.map(e => e.type)).toEqual(['chat', 'text', 'error'])
     expect(events.at(-1)).toEqual({ type: 'error', message: 'No se pudo completar la operación' })
+  })
+})
+
+// odd/tasks/ai-experience.md S8: one ai_usage row per provider call, through the session client, best effort.
+describe('token usage (S8)', () => {
+  const withUsage = (i: number, o: number, stopReason: 'end' | 'tool_use' = 'end'): StreamEvent => ({ type: 'done', stopReason, usage: { inputTokens: i, outputTokens: o } })
+  const usageRows = () => rowsOf('ai_usage')
+  const usageOps = () => ops.filter(o => o.table === 'ai_usage')
+
+  it('stores one answer row per step with the provider, model, chat and user; no content', async () => {
+    script([text('Hola'), withUsage(100, 20)])
+    const events = await run()
+    const chatId = (events[0] as unknown as { chatId: string }).chatId
+    expect(usageRows()).toEqual([
+      { id: expect.any(String), user_id: USER, chat_id: chatId, provider: 'opencode-go', model: 'kimi-k3', kind: 'answer', input_tokens: 100, output_tokens: 20, cost_usd: null, list_cost_usd: null, cost_estimated: false },
+    ])
+    expect(JSON.stringify(usageRows())).not.toContain('Hola')
+    expect(JSON.stringify(usageRows())).not.toContain(KEY)
+  })
+
+  it('stores the classifier call as kind classifier, before the answer rows, with its own tokens', async () => {
+    mockClassify.mockResolvedValue({ label: 'en_tema', usage: { inputTokens: 50, outputTokens: 2 } })
+    script([text('Hola'), withUsage(100, 20)])
+    await run()
+    expect(usageRows().map(r => [r.kind, r.input_tokens, r.output_tokens])).toEqual([['classifier', 50, 2], ['answer', 100, 20]])
+  })
+
+  it('a tool round trip stores one row per step', async () => {
+    script([text('Miro'), call('t1'), withUsage(10, 5, 'tool_use')], [text('Listo'), withUsage(30, 8)])
+    await run()
+    expect(usageRows().map(r => [r.kind, r.input_tokens, r.output_tokens])).toEqual([['answer', 10, 5], ['answer', 30, 8]])
+  })
+
+  it('a refusal stores only the classifier row (no answer call was made)', async () => {
+    mockClassify.mockResolvedValue({ label: 'fuera_de_tema', usage: { inputTokens: 40, outputTokens: 3 } })
+    await run()
+    expect(usageRows().map(r => [r.kind, r.input_tokens, r.output_tokens])).toEqual([['classifier', 40, 3]])
+  })
+
+  it('a classifier provider error still stores the usage it saw', async () => {
+    vi.spyOn(console, 'error').mockImplementation(() => {})
+    mockClassify.mockResolvedValue({ error: 'El proveedor limitó los pedidos.', usage: { inputTokens: 9, outputTokens: 0 } })
+    const events = await run()
+    expect(events.at(-1)).toEqual({ type: 'error', message: 'El proveedor limitó los pedidos.' })
+    expect(usageRows().map(r => [r.kind, r.input_tokens, r.output_tokens])).toEqual([['classifier', 9, 0]])
+  })
+
+  it('a step the output rail retracts (a proposal that breaks the rules) still stores its usage', async () => {
+    mockExecuteTool.mockResolvedValue({ valid: true, alert: { name: '<script>x</script>' } })
+    script([call('p1', 'propose_price_alert', {}), withUsage(60, 15, 'tool_use')])
+    const events = await run()
+    expect(events.at(-2)).toEqual({ type: 'retract', message: RETRACTION })
+    expect(usageRows().map(r => [r.kind, r.input_tokens, r.output_tokens])).toEqual([['answer', 60, 15]])
+  })
+
+  it('a step that ends with a provider error after its usage arrived stores it', async () => {
+    script([text('Parcial'), withUsage(11, 4), { type: 'error', message: 'El proveedor respondió con un error.' }])
+    await run()
+    expect(usageRows().map(r => [r.kind, r.input_tokens, r.output_tokens])).toEqual([['answer', 11, 4]])
+  })
+
+  it('no usage from the provider means no ai_usage operation at all', async () => {
+    script([text('Hola'), done()])
+    await run()
+    expect(usageOps()).toEqual([])
+  })
+
+  it('goes through the session client passed in, never the service client', async () => {
+    script([text('Hola'), withUsage(1, 1)])
+    await run()
+    expect(usageOps().map(o => o.op)).toEqual(['insert'])
+    expect(mockServiceDb).not.toHaveBeenCalled()
+  })
+
+  describe('cost (S9)', () => {
+    const costs = () => usageRows().map(r => [r.kind, r.cost_usd, r.list_cost_usd, r.cost_estimated])
+    const priced = (u: Partial<TokenUsage>): StreamEvent => ({ type: 'done', stopReason: 'end', usage: { inputTokens: 1000, outputTokens: 500, ...u } })
+
+    it('stores the cost the provider reported, not an estimate', async () => {
+      mockClassify.mockResolvedValue({ label: 'en_tema', usage: { inputTokens: 50, outputTokens: 2, costUsd: 0, listCostUsd: 0.0004 } })
+      script([text('Hola'), priced({ costUsd: 0, listCostUsd: 0.0123 })])
+      await run()
+      expect(costs()).toEqual([['classifier', 0, 0.0004, false], ['answer', 0, 0.0123, false]])
+    })
+
+    it('a provider that reported only one side stores that side and null for the other, not estimated', async () => {
+      script([text('Hola'), priced({ listCostUsd: 0.5 })])
+      await run()
+      expect(costs()).toEqual([['answer', null, 0.5, false]])
+    })
+
+    it('an Anthropic call without a reported cost is estimated from the price table: both columns, cost_estimated true', async () => {
+      // Sonnet 5.5: 2 / 10 per 1M tokens: 1000 in + 500 out = 0.002 + 0.005
+      script([text('Hola'), priced({})])
+      await run({ settings: { provider: 'anthropic', model: 'claude-sonnet-5-5', apiKey: KEY } })
+      expect(costs()).toEqual([['answer', 0.007, 0.007, true]])
+    })
+
+    it('the classifier call of an Anthropic user is estimated too', async () => {
+      mockClassify.mockResolvedValue({ label: 'en_tema', usage: { inputTokens: 1_000_000, outputTokens: 0 } })
+      script([text('Hola'), priced({})])
+      await run({ settings: { provider: 'anthropic', model: 'claude-haiku-4-5-20251001', apiKey: KEY } })
+      expect(costs()).toEqual([['classifier', 1, 1, true], ['answer', 0.0035, 0.0035, true]])
+    })
+
+    it('an Anthropic model that is not in the table stores null costs, not estimated', async () => {
+      script([text('Hola'), priced({})])
+      await run({ settings: { provider: 'anthropic', model: 'claude-future-9', apiKey: KEY } })
+      expect(costs()).toEqual([['answer', null, null, false]])
+    })
+
+    it('an OpenCode Go call that reported no cost stores null costs (never estimated from the Claude table, even for a claude-like id)', async () => {
+      script([text('Hola'), priced({})])
+      await run({ settings: { provider: 'opencode-go', model: 'claude-sonnet-5-5', apiKey: KEY } })
+      expect(costs()).toEqual([['answer', null, null, false]])
+    })
+
+    it('a reported cost wins over the table even for Anthropic', async () => {
+      script([text('Hola'), priced({ costUsd: 1, listCostUsd: 2 })])
+      await run({ settings: { provider: 'anthropic', model: 'claude-sonnet-5-5', apiKey: KEY } })
+      expect(costs()).toEqual([['answer', 1, 2, false]])
+    })
+  })
+
+  describe('best effort', () => {
+    const scenario = () => {
+      mockClassify.mockResolvedValue({ label: 'en_tema', usage: { inputTokens: 50, outputTokens: 2 } })
+      script([text('Miro'), call('t1'), withUsage(10, 5, 'tool_use')], [text('Listo'), withUsage(30, 8)])
+    }
+
+    it('a failed insert logs one content-free line and the events and stored messages are exactly as without a failure', async () => {
+      scenario()
+      const expected = await run()
+      const expectedMessages = messages()
+
+      tables = { ai_chats: [], ai_messages: [] }
+      ops = []
+      nextId = 1
+      const error = vi.spyOn(console, 'error').mockImplementation(() => {})
+      failOn = { table: 'ai_usage', op: 'insert', nth: 1 }
+      failSeen = 0
+      scenario()
+      const events = await run()
+      // The chat id differs between the two runs; every other event is identical.
+      const norm = (es: ChatEvent[]) => JSON.stringify(es).replace(/[0-9a-f]{8}-[0-9a-f-]{27}/gi, 'ID')
+      expect(norm(events)).toBe(norm(expected))
+      expect(JSON.stringify(messages()).replace(/[0-9a-f]{8}-[0-9a-f-]{27}/gi, 'ID')).toBe(JSON.stringify(expectedMessages).replace(/[0-9a-f]{8}-[0-9a-f-]{27}/gi, 'ID'))
+      // Every ai_usage insert fails (the classifier and both steps): one content-free line each.
+      expect(error.mock.calls).toEqual([['[ai usage] insert failed'], ['[ai usage] insert failed'], ['[ai usage] insert failed']])
+      expect(JSON.stringify(error.mock.calls)).not.toContain('secret sql')
+      expect(JSON.stringify(error.mock.calls)).not.toContain(KEY)
+    })
+
+    it('a rejected (thrown) insert is handled the same: the answer is unchanged', async () => {
+      const error = vi.spyOn(console, 'error').mockImplementation(() => {})
+      script([text('Hola'), withUsage(1, 1)])
+      const db = makeDb()
+      const from = db.from.bind(db)
+      db.from = ((t: string) => { if (t === 'ai_usage') throw new Error('network down: secret detail'); return from(t) }) as never
+      const events = await run({ supabase: db })
+      expect(events.map(e => e.type)).toEqual(['chat', 'text', 'done'])
+      expect(error.mock.calls).toEqual([['[ai usage] insert failed']])
+    })
   })
 })
 

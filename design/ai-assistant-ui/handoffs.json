@@ -1,0 +1,16 @@
+{
+  "version": 1,
+  "chosen": "01-copiloto-lateral.html",
+  "handoffs": {
+    "01-copiloto-lateral.html": {
+      "status": "implemented",
+      "queued": false,
+      "sentAt": "2026-12-05T19:56:25.703Z",
+      "startedAt": "2026-12-05T19:57:41.662Z",
+      "implementedAt": "2026-12-05T21:47:39.013Z",
+      "feature": "odd/tasks/ai-experience.md",
+      "note": "Implementado en feat/ai-experience (T2a–T2e). Capturas en /tmp/ai-shots/final/. Falta: toast en oscuro, filas de precio en la tarjeta de alerta.",
+      "previewUrl": "http://localhost:3107/__preview/assistant"
+    }
+  }
+}

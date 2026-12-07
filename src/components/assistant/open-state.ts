@@ -27,3 +27,23 @@ function subscribe(onChange: () => void) {
 export function useAssistantOpen(): [boolean, (open: boolean) => void] {
   return [useSyncExternalStore(subscribe, read, () => false), write]
 }
+
+/** The control that opened the panel (shell sidebar, phone header, chart bar): it takes the focus back when the panel closes. */
+export const assistantOpener: { current: HTMLElement | null } = { current: null }
+
+// Whether an answer is streaming. The panel stays mounted while closed, so the stream goes on; the openers show a dot.
+let busy = false
+const BUSY_EVENT = 'warren-assistant-busy'
+export const isAssistantBusy = () => busy
+export function setAssistantBusy(value: boolean) {
+  if (busy === value) return
+  busy = value
+  window.dispatchEvent(new Event(BUSY_EVENT))
+}
+function subscribeBusy(onChange: () => void) {
+  window.addEventListener(BUSY_EVENT, onChange)
+  return () => window.removeEventListener(BUSY_EVENT, onChange)
+}
+export function useAssistantBusy(): boolean {
+  return useSyncExternalStore(subscribeBusy, isAssistantBusy, () => false)
+}

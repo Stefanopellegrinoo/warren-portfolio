@@ -56,6 +56,10 @@ describe('registry', () => {
       note: 'OpenCode Go está pensado para agentes de código y OpenCode monitorea el uso.',
     })
   })
+  it('only opencode-go has a plan usage endpoint (S9)', () => {
+    expect(getProvider('opencode-go')?.planUsageUrl).toBe('https://opencode.ai/inference/go/v1/usage')
+    expect(getProvider('anthropic')).not.toHaveProperty('planUsageUrl')
+  })
   it('an unknown id is undefined, and streamChat / listModels refuse it without calling out', async () => {
     expect(getProvider('nope')).toBeUndefined()
     expect(await collect(streamChat({ ...base, providerId: 'nope' }))).toEqual([{ type: 'error', message: 'Proveedor desconocido.' }])
@@ -156,6 +160,35 @@ describe('anthropic stream', () => {
     expect(await run()).toEqual([{ type: 'text', text: 'Ho' }, { type: 'text', text: 'la' }, { type: 'done', stopReason: 'end' }])
   })
 
+  it('done carries the usage: input tokens from message_start, output tokens from message_delta (S8)', async () => {
+    fetchMock.mockResolvedValue(sseResponse(
+      ev('message_start', { type: 'message_start', message: { usage: { input_tokens: 25, output_tokens: 1 } } }) +
+      ev('content_block_delta', { type: 'content_block_delta', index: 0, delta: { type: 'text_delta', text: 'Hola' } }) +
+      ev('message_delta', { type: 'message_delta', delta: { stop_reason: 'end_turn' }, usage: { output_tokens: 42 } }) +
+      ev('message_stop', { type: 'message_stop' }),
+    ))
+    expect(await run()).toEqual([{ type: 'text', text: 'Hola' }, { type: 'done', stopReason: 'end', usage: { inputTokens: 25, outputTokens: 42 } }])
+  })
+
+  it('done carries the usage on a tool_use stop too', async () => {
+    fetchMock.mockResolvedValue(sseResponse(
+      ev('message_start', { type: 'message_start', message: { usage: { input_tokens: 7 } } }) +
+      ev('message_delta', { type: 'message_delta', delta: { stop_reason: 'tool_use' }, usage: { output_tokens: 3 } }),
+    ))
+    expect(await run()).toEqual([{ type: 'done', stopReason: 'tool_use', usage: { inputTokens: 7, outputTokens: 3 } }])
+  })
+
+  it('done has no usage key when the provider sent none', async () => {
+    fetchMock.mockResolvedValue(sseResponse(ev('message_delta', { type: 'message_delta', delta: { stop_reason: 'end_turn' } })))
+    const [done] = await run()
+    expect(done).toStrictEqual({ type: 'done', stopReason: 'end' })
+  })
+
+  it('usage with only one side counts the missing side as 0', async () => {
+    fetchMock.mockResolvedValue(sseResponse(ev('message_delta', { type: 'message_delta', delta: { stop_reason: 'end_turn' }, usage: { output_tokens: 9 } })))
+    expect(await run()).toEqual([{ type: 'done', stopReason: 'end', usage: { inputTokens: 0, outputTokens: 9 } }])
+  })
+
   it('accumulates fragmented input_json_delta and emits the tool call at block stop', async () => {
     fetchMock.mockResolvedValue(sseResponse(
       ev('content_block_start', { type: 'content_block_start', index: 1, content_block: { type: 'tool_use', id: 'toolu_1', name: 'get_positions', input: {} } }) +
@@ -217,7 +250,7 @@ describe('openai-compatible stream (opencode-go)', () => {
     expect(init.method).toBe('POST')
     expect(headers).toEqual({ Authorization: `Bearer ${KEY}`, 'content-type': 'application/json', 'User-Agent': 'warren/1.0', 'x-opencode-session': 'chat-9' })
     expect(body).toEqual({
-      model: 'm-1', stream: true, max_tokens: 4096,
+      model: 'm-1', stream: true, stream_options: { include_usage: true }, max_tokens: 4096,
       tools: [{ type: 'function', function: { name: 'get_positions', description: 'Lista posiciones', parameters: TOOLS[0].inputSchema } }],
       messages: [
         { role: 'system', content: 'Sos Warren.' },
@@ -292,6 +325,140 @@ describe('openai-compatible stream (opencode-go)', () => {
   it.each([['stop', 'end'], ['tool_calls', 'tool_use'], ['length', 'max_tokens'], ['content_filter', 'other']])('finish_reason %s is %s', async (raw, mapped) => {
     fetchMock.mockResolvedValue(sseResponse(chunk({}, raw) + 'data: [DONE]\n\n'))
     expect(await run()).toEqual([{ type: 'done', stopReason: mapped }])
+  })
+
+  it('a usage chunk with empty choices before [DONE] puts the usage on done (S8)', async () => {
+    const usage = (u: object) => `data: ${JSON.stringify({ choices: [], usage: u })}\n\n`
+    fetchMock.mockResolvedValue(sseResponse(
+      chunk({ content: 'Hola' }) + chunk({}, 'stop') + usage({ prompt_tokens: 30, completion_tokens: 12, total_tokens: 42 }) + 'data: [DONE]\n\n',
+    ))
+    expect(await run()).toEqual([{ type: 'text', text: 'Hola' }, { type: 'done', stopReason: 'end', usage: { inputTokens: 30, outputTokens: 12 } }])
+  })
+
+  it('usage in the finish chunk itself is read, and a stream that ends without [DONE] still ends with done', async () => {
+    fetchMock.mockResolvedValue(sseResponse(`data: ${JSON.stringify({ choices: [{ delta: {}, finish_reason: 'length' }], usage: { prompt_tokens: 5, completion_tokens: 6 } })}\n\n`))
+    expect(await run()).toEqual([{ type: 'done', stopReason: 'max_tokens', usage: { inputTokens: 5, outputTokens: 6 } }])
+  })
+
+  it('tool calls, their order and the tool_use stop reason survive the usage chunk coming last', async () => {
+    fetchMock.mockResolvedValue(sseResponse(
+      chunk({ tool_calls: [{ index: 0, id: 'call_a', function: { name: 'get_positions', arguments: '{}' } }] }) + chunk({}, 'stop') +
+      `data: ${JSON.stringify({ choices: [], usage: { prompt_tokens: 1, completion_tokens: 2 } })}\n\n` + 'data: [DONE]\n\n',
+    ))
+    expect(await run()).toEqual([
+      { type: 'tool_call', call: { id: 'call_a', name: 'get_positions', input: {} } },
+      { type: 'done', stopReason: 'tool_use', usage: { inputTokens: 1, outputTokens: 2 } },
+    ])
+  })
+
+  it('done has no usage key when the provider sent none', async () => {
+    fetchMock.mockResolvedValue(sseResponse(chunk({ content: 'a' }) + chunk({}, 'stop') + 'data: [DONE]\n\n'))
+    expect((await run()).at(-1)).toStrictEqual({ type: 'done', stopReason: 'end' })
+  })
+
+  describe('cost on the usage chunk (S9)', () => {
+    const withUsage = (usage: object) => sseResponse(chunk({ content: 'Hola' }) + chunk({}, 'stop') + `data: ${JSON.stringify({ choices: [], usage })}\n\n` + 'data: [DONE]\n\n')
+    const tokens = { prompt_tokens: 30, completion_tokens: 12 }
+    const doneOf = async () => (await run()).at(-1)
+
+    it('usage.cost is costUsd and usage.opencode.list_cost is listCostUsd', async () => {
+      fetchMock.mockResolvedValue(withUsage({ ...tokens, cost: 0, opencode: { list_cost: 0.0123, allowance: 0.5 } }))
+      expect(await doneOf()).toEqual({ type: 'done', stopReason: 'end', usage: { inputTokens: 30, outputTokens: 12, costUsd: 0, listCostUsd: 0.0123 } })
+    })
+
+    it('each cost is read on its own', async () => {
+      fetchMock.mockResolvedValue(withUsage({ ...tokens, cost: 0.5 }))
+      expect(await doneOf()).toEqual({ type: 'done', stopReason: 'end', usage: { inputTokens: 30, outputTokens: 12, costUsd: 0.5 } })
+      fetchMock.mockResolvedValue(withUsage({ ...tokens, opencode: { list_cost: 2 } }))
+      expect(await doneOf()).toEqual({ type: 'done', stopReason: 'end', usage: { inputTokens: 30, outputTokens: 12, listCostUsd: 2 } })
+    })
+
+    it.each([
+      ['a string', '0.5'], ['a negative number', -0.01], ['null', null], ['an object', {}], ['a boolean', true],
+      // numeric(12,6) stores < 1e6: a bigger cost would fail the whole ai_usage insert and lose the token counts too
+      ['too big for numeric(12,6)', 1e6],
+    ])('a cost that is %s is ignored and its key is omitted', async (_, bad) => {
+      fetchMock.mockResolvedValue(withUsage({ ...tokens, cost: bad, opencode: { list_cost: bad } }))
+      expect(await doneOf()).toStrictEqual({ type: 'done', stopReason: 'end', usage: { inputTokens: 30, outputTokens: 12 } })
+    })
+
+    it('NaN and Infinity (the JSON of which is null, or a string) are ignored too', async () => {
+      // JSON cannot carry NaN or Infinity; a provider that writes them as strings is covered above. 1e999 parses to Infinity.
+      fetchMock.mockResolvedValue(sseResponse(chunk({}, 'stop') + `data: {"choices":[],"usage":{"prompt_tokens":1,"completion_tokens":2,"cost":1e999,"opencode":{"list_cost":-1e999}}}\n\n` + 'data: [DONE]\n\n'))
+      expect(await doneOf()).toStrictEqual({ type: 'done', stopReason: 'end', usage: { inputTokens: 1, outputTokens: 2 } })
+    })
+
+    it('a malformed opencode block is ignored', async () => {
+      fetchMock.mockResolvedValue(withUsage({ ...tokens, cost: 1, opencode: 'x' }))
+      expect(await doneOf()).toEqual({ type: 'done', stopReason: 'end', usage: { inputTokens: 30, outputTokens: 12, costUsd: 1 } })
+    })
+
+    it('a cost without token counts is not a usage (nothing to record)', async () => {
+      fetchMock.mockResolvedValue(withUsage({ cost: 1 }))
+      expect(await doneOf()).toStrictEqual({ type: 'done', stopReason: 'end' })
+    })
+  })
+
+  it('the Anthropic stream never carries a cost', async () => {
+    fetchMock.mockResolvedValue(sseResponse(
+      ev('message_start', { type: 'message_start', message: { usage: { input_tokens: 4, cost: 1 } } }) +
+      ev('message_delta', { type: 'message_delta', delta: { stop_reason: 'end_turn' }, usage: { output_tokens: 2, cost: 1 } }),
+    ))
+    const done = (await collect(streamChat({ ...base, providerId: 'anthropic' }))).at(-1)
+    expect(done).toStrictEqual({ type: 'done', stopReason: 'end', usage: { inputTokens: 4, outputTokens: 2 } })
+  })
+
+  it('invalid tool-call JSON is still one error, even with a usage chunk after it', async () => {
+    fetchMock.mockResolvedValue(sseResponse(
+      chunk({ tool_calls: [{ index: 0, id: 'a', function: { name: 'n', arguments: '{"x"' } }] }) + chunk({}, 'tool_calls') +
+      `data: ${JSON.stringify({ choices: [], usage: { prompt_tokens: 1, completion_tokens: 2 } })}\n\n` + 'data: [DONE]\n\n',
+    ))
+    expect(await run()).toEqual([{ type: 'error', message: 'El proveedor devolvió una respuesta inválida.' }])
+  })
+
+  describe('after the first finish_reason', () => {
+    const call = (index: number, id: string) => chunk({ tool_calls: [{ index, id, function: { name: 'get_positions', arguments: '{}' } }] })
+    const usageChunk = `data: ${JSON.stringify({ choices: [], usage: { prompt_tokens: 3, completion_tokens: 4 } })}\n\n`
+
+    it('a repeated finish_reason does not emit the tool calls again: each call once, the first stop reason wins', async () => {
+      fetchMock.mockResolvedValue(sseResponse(call(0, 'call_a') + call(1, 'call_b') + chunk({}, 'tool_calls') + chunk({}, 'stop') + chunk({}, 'length') + 'data: [DONE]\n\n'))
+      expect(await run()).toEqual([
+        { type: 'tool_call', call: { id: 'call_a', name: 'get_positions', input: {} } },
+        { type: 'tool_call', call: { id: 'call_b', name: 'get_positions', input: {} } },
+        { type: 'done', stopReason: 'tool_use' },
+      ])
+    })
+
+    it('a usage chunk that carries a finish_reason emits each tool call once and keeps its usage', async () => {
+      const usageWithFinish = `data: ${JSON.stringify({ choices: [{ delta: {}, finish_reason: 'stop' }], usage: { prompt_tokens: 3, completion_tokens: 4 } })}\n\n`
+      fetchMock.mockResolvedValue(sseResponse(call(0, 'call_a') + chunk({}, 'stop') + usageWithFinish + 'data: [DONE]\n\n'))
+      expect(await run()).toEqual([
+        { type: 'tool_call', call: { id: 'call_a', name: 'get_positions', input: {} } },
+        { type: 'done', stopReason: 'tool_use', usage: { inputTokens: 3, outputTokens: 4 } },
+      ])
+    })
+
+    it('an error chunk after finish_reason does not turn the finished answer into an error: done keeps the stop reason and the usage seen', async () => {
+      fetchMock.mockResolvedValue(sseResponse(
+        chunk({ content: 'Hola' }) + chunk({}, 'stop') + usageChunk + `data: ${JSON.stringify({ error: { message: 'boom' } })}\n\n` + 'data: [DONE]\n\n',
+      ))
+      expect(await run()).toEqual([{ type: 'text', text: 'Hola' }, { type: 'done', stopReason: 'end', usage: { inputTokens: 3, outputTokens: 4 } }])
+    })
+
+    it('an error chunk after finish_reason keeps the tool calls already emitted and the tool_use stop', async () => {
+      fetchMock.mockResolvedValue(sseResponse(call(0, 'call_a') + chunk({}, 'tool_calls') + `data: ${JSON.stringify({ error: { message: 'boom' } })}\n\n`))
+      expect(await run()).toEqual([
+        { type: 'tool_call', call: { id: 'call_a', name: 'get_positions', input: {} } },
+        { type: 'done', stopReason: 'tool_use' },
+      ])
+    })
+
+    it('an error chunk BEFORE any finish_reason is still the one error', async () => {
+      fetchMock.mockResolvedValue(sseResponse(chunk({ content: 'a' }) + `data: ${JSON.stringify({ error: { message: 'boom' } })}\n\n`))
+      const events = await run()
+      expect(events.at(-1)).toMatchObject({ type: 'error' })
+      expect(events.some(e => e.type === 'done')).toBe(false)
+    })
   })
 
   it('a stream cut before any finish_reason is one error', async () => {
