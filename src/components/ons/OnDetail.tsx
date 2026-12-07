@@ -304,8 +304,9 @@ export default function OnDetail({ analysis, history, asOf, stale, prices, today
 
       <OnSimulator analysis={analysis} today={today} />
 
-      {/* The issuer's health (no AI) and the analysis on request. Keyed by ISIN: another ON never shows this one's text. */}
-      <div className="grid grid-cols-[minmax(0,1fr)] items-start gap-4 min-[820px]:grid-cols-2">
+      {/* The issuer's health (no AI) and the analysis on request. Keyed by ISIN: another ON never shows this one's text. Two columns only where
+          the content is wide enough (the sidebar takes 264 px from 820 px: two columns there would be 230 px each, the page's own 1080 px step). */}
+      <div className="grid grid-cols-[minmax(0,1fr)] items-start gap-4 min-[1081px]:grid-cols-2">
         <OnIssuerCard issuer={row.issuer} />
         <OnAnalysisCard key={row.isin} isin={row.isin} ticker={row.tickerO} />
       </div>
