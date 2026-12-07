@@ -694,6 +694,38 @@ describe('AssistantPanel: streaming', () => {
     expect(calls.some(c => c.url === '/api/price-alerts')).toBe(false)
   })
 
+  // odd/tasks/ai-experience.md S18 (T10b): the note proposal, from the stream and from a reopened chat.
+  it('shows a note proposal card, pending: "¿Querés que recuerde esto?" with "No" and "Recordar", and stores nothing until the click', async () => {
+    const note = { text: 'Necesito cobrar una renta todos los meses' }
+    const { el, calls, send } = await mount(ready((url) => url === '/api/ai/chat'
+      ? new Response(sse({ type: 'chat', chatId: 'c1', title: 't' }, { type: 'tool', name: 'propose_profile_note' }, { type: 'note_proposal', proposalId: 'call_9', note }, { type: 'text', text: 'Te lo propuse.' }, { type: 'done' })) : json({})))
+    await send('necesito cobrar una renta todos los meses')
+    const card = el.querySelector('[aria-label="Propuesta de nota para tu perfil"]')!
+    expect(card).not.toBeNull()
+    expect(card.textContent).toContain('¿Querés que recuerde esto?')
+    expect(card.textContent).toContain(note.text)
+    expect([...card.querySelectorAll('button')].map(b => b.textContent)).toEqual(['No', 'Recordar'])
+    expect(el.textContent).toContain('Armando una nota') // the step, finished
+    expect(calls.some(c => c.url.startsWith('/api/ai/profile'))).toBe(false)
+    expect(el.querySelector('[aria-label^="Propuesta de alerta"]')).toBeNull()
+  })
+
+  it('"Recordar" in the panel claims it in this chat and stores the note', async () => {
+    const note = { text: 'Prefiero no tocar cripto' }
+    const { el, calls, send, click } = await mount(ready((url, init) => {
+      if (url === '/api/ai/chat') return new Response(sse({ type: 'chat', chatId: 'c7', title: 't' }, { type: 'note_proposal', proposalId: 'call_9', note }, { type: 'done' }))
+      if (url === '/api/ai/profile/notes') return json({ notes: [] })
+      return init?.method === 'PATCH' ? new Response(null, { status: 204 }) : json({})
+    }))
+    await send('no quiero cripto')
+    await click('Recordar')
+    expect(calls.filter(c => c.method === 'PATCH').map(c => `${c.url} ${JSON.stringify(c.body)}`)).toEqual([
+      `/api/ai/chats/c7/proposals/call_9 ${JSON.stringify({ status: 'created' })}`,
+      `/api/ai/profile/notes ${JSON.stringify({ text: note.text })}`,
+    ])
+    expect(el.textContent).toContain('Anotado en tu perfil')
+  })
+
   it('shows the refusal as a neutral notice with suggestions, not as an answer or an error', async () => {
     const { el, send } = await mount(ready((url) => url === '/api/ai/chat' ? new Response(sse({ type: 'text', text: REFUSAL }, { type: 'done' })) : json({})))
     await send('¿quién gana el domingo?')
@@ -880,6 +912,31 @@ describe('AssistantPanel: saved chats', () => {
     expect(cards).toHaveLength(2)
     cards.forEach(c => expect(c.querySelectorAll('button')).toHaveLength(0))
     expect(el.querySelector('textarea')).not.toBeNull()
+  })
+
+  it('opens a chat with its note proposals in their saved state, with no buttons on the resolved ones and the pending one still open', async () => {
+    const withNotes = { chat: chats[0], messages: [
+      { id: 'm1', role: 'user', text: 'necesito una renta' },
+      { id: 'm2', role: 'assistant', text: 'Listo.', noteProposals: [
+        { proposalId: 'n1', note: { text: 'Necesita cobrar una renta' }, status: 'created' },
+        { proposalId: 'n2', note: { text: 'Evita la cripto' }, status: 'cancelled' },
+        { proposalId: 'n3', note: { text: 'Plazo de 10 años' }, status: 'pending' },
+      ] },
+    ] }
+    const { el, click } = await mount((url, init) => {
+      if (url === '/api/ai/settings') return json({ providers: [], settings })
+      if (url === '/api/ai/chats') return json({ chats })
+      if (url === '/api/ai/chats/c1' && init?.method === 'GET') return json(withNotes)
+      throw new Error(`unexpected fetch ${url}`)
+    })
+    await click('Chats')
+    await click('Cómo voy')
+    const cards = [...el.querySelectorAll('[aria-label="Propuesta de nota para tu perfil"]')]
+    expect(cards).toHaveLength(3)
+    expect(cards.map(c => c.querySelectorAll('button').length)).toEqual([0, 0, 2])
+    expect(cards[0].textContent).toContain('Anotado en tu perfil')
+    expect(cards[1].textContent).toContain('No lo voy a recordar.')
+    expect(cards[2].textContent).toContain('Plazo de 10 años')
   })
 
   it('continues an opened chat with its id', async () => {

@@ -11,6 +11,7 @@ import type { DataBlock } from '@/lib/ai/data-block'
 import { cn } from '@/lib/utils'
 import { useChartStore } from '@/lib/store/chart-store'
 import AlertProposalCard, { type Proposal } from './AlertProposalCard'
+import NoteProposalCard, { type NoteProposal } from './NoteProposalCard'
 import { AdviceNote, Mark, Notice, Sources, ToolSteps, type Step } from './AssistantParts'
 import { clearAssistantQuestion, setAssistantBusy, useAssistantQuestion } from './open-state'
 import RichText from './RichText'
@@ -42,6 +43,7 @@ interface Msg {
   role: 'user' | 'assistant'
   text: string
   proposals?: Proposal[]
+  noteProposals?: NoteProposal[]
   data?: DataBlock[]
   steps?: Step[]
   retracted?: string
@@ -59,6 +61,7 @@ const TOOL_STATUS: Record<string, string> = {
   get_closed_trades: 'Revisando tus operaciones cerradas…',
   get_price_alerts: 'Revisando tus alertas…',
   propose_price_alert: 'Armando una alerta…',
+  propose_profile_note: 'Armando una nota…',
   get_fundamentals: 'Leyendo el balance…',
   get_on_details: 'Leyendo la ON…',
   get_performance: 'Revisando tu rendimiento…',
@@ -201,11 +204,11 @@ export default function AssistantPanel({ open, onClose, pathname }: { open: bool
   const openChat = async (id: string) => {
     abort.current?.abort()
     setNotice(null)
-    const r = await api<{ chat: ChatSummary; messages: { id: string; role: 'user' | 'assistant'; text: string; proposals?: Proposal[]; data?: DataBlock[] }[] }>(`/api/ai/chats/${encodeURIComponent(id)}`)
+    const r = await api<{ chat: ChatSummary; messages: { id: string; role: 'user' | 'assistant'; text: string; proposals?: Proposal[]; noteProposals?: NoteProposal[]; data?: DataBlock[] }[] }>(`/api/ai/chats/${encodeURIComponent(id)}`)
     if (!r.ok) { setNotice({ text: r.status === 503 ? NOT_CONFIGURED : r.error }); return }
     setSending(false); setDone(false)
     setChatId(r.data.chat.id)
-    setMessages(r.data.messages.map(m => ({ id: m.id, role: m.role, text: m.text, proposals: m.proposals, data: m.data })))
+    setMessages(r.data.messages.map(m => ({ id: m.id, role: m.role, text: m.text, proposals: m.proposals, noteProposals: m.noteProposals, data: m.data })))
     setView('chat')
   }
 
@@ -264,6 +267,9 @@ export default function AssistantPanel({ open, onClose, pathname }: { open: bool
             case 'alert_proposal':
               update(botId, m => ({ ...settle(m), proposals: [...(m.proposals ?? []), { proposalId: String(event.proposalId), alert: event.alert as Proposal['alert'], status: 'pending' }] }))
               break
+            case 'note_proposal':
+              update(botId, m => ({ ...settle(m), noteProposals: [...(m.noteProposals ?? []), { proposalId: String(event.proposalId), note: event.note as NoteProposal['note'], status: 'pending' }] }))
+              break
             case 'data': {
               // SAFETY: the server's `data` event is `{ type: 'data' } & DataBlock` (src/lib/ai/chat.ts); the kind is checked next.
               const block = event as unknown as DataBlock
@@ -283,7 +289,7 @@ export default function AssistantPanel({ open, onClose, pathname }: { open: bool
       if (!finished) fail(CUT)
     } catch (e) {
       if ((e as { name?: string })?.name === 'AbortError') {
-        setMessages(ms => ms.filter(m => m.id !== botId || m.text || m.proposals?.length || m.data?.length).map(m => (m.id === botId ? settle(m) : m)))
+        setMessages(ms => ms.filter(m => m.id !== botId || m.text || m.proposals?.length || m.noteProposals?.length || m.data?.length).map(m => (m.id === botId ? settle(m) : m)))
       } else fail(OFFLINE)
     } finally {
       if (abort.current === controller) { abort.current = null; setSending(false) }
@@ -333,7 +339,7 @@ export default function AssistantPanel({ open, onClose, pathname }: { open: bool
   const running = last?.steps?.find(s => s.ms === undefined)
   // The only live region: the status, not the streamed text (a screen reader would read every fragment).
   const status = sending ? (running?.label ?? (last?.text ? 'Respondiendo…' : 'Pensando…')) : done ? 'Respuesta lista.' : ''
-  const waiting = sending && last?.role === 'assistant' && !last.text && !last.proposals?.length && !last.error && !last.retracted && !running
+  const waiting = sending && last?.role === 'assistant' && !last.text && !last.proposals?.length && !last.noteProposals?.length && !last.error && !last.retracted && !running
   const near = text.length >= COUNT_FROM
 
   const composer = (disabled = false) => (
@@ -388,6 +394,7 @@ export default function AssistantPanel({ open, onClose, pathname }: { open: bool
         {p.refusal && <Notice kind="refusal">{REFUSAL}</Notice>}
         {p.retract !== undefined && <Notice kind="retract" title="Respuesta retirada">{p.retract}</Notice>}
         {m.proposals?.map(pr => <AlertProposalCard key={pr.proposalId} chatId={chatId ?? ''} proposal={pr} />)}
+        {m.noteProposals?.map(np => <NoteProposalCard key={np.proposalId} chatId={chatId ?? ''} proposal={np} />)}
         {m.data && m.data.length > 0 && <Sources blocks={m.data} />}
         {m.error && <Notice kind="error" title="No se pudo responder" onRetry={isLast && !sending ? () => retry(m.id) : undefined}>{m.error}</Notice>}
         {p.advice && <AdviceNote>{ADVICE_NOTICE}</AdviceNote>}
