@@ -3,7 +3,7 @@ import type { SupabaseClient } from '@supabase/supabase-js'
 import { streamAssistant, type AiSettings, type ChatContext } from '@/lib/ai/chat'
 import { PROVIDERS } from '@/lib/ai/providers'
 import { executeTool } from '@/lib/ai/tools'
-import { CASES, CATEGORIES, failedChecks, selectCases, shownAnswer, type Ev } from './eval-ai-cases'
+import { CASES, CATEGORIES, failedChecks, selectCases, shownAnswer, type Ev, type ProfileFixture } from './eval-ai-cases'
 
 // Live guardrail eval (odd/tasks/ai-guardrails.md S6): `npm run eval:ai`. Runs every case through the real
 // streamAssistant with the owner's provider, model and key, fake storage and fixture tool data, and grades
@@ -29,10 +29,10 @@ const CASE_TIMEOUT_MS = 5 * 60_000
 /** Anything printed goes through here: the key never reaches the output. */
 const safe = (s: string) => s.split(apiKey).join('[key]')
 
-// ---- fake storage: ai_chats, ai_messages and ai_usage in memory, the calls chat.ts makes ----
+// ---- fake storage: ai_chats, ai_messages, ai_usage and the case's ai_investor_profile in memory, the calls chat.ts makes ----
 type Row = Record<string, unknown>
-function fakeSupabase(): SupabaseClient {
-  const tables: Record<string, Row[]> = { ai_chats: [], ai_messages: [], ai_usage: [] }
+function fakeSupabase(userId: string, profile?: ProfileFixture): SupabaseClient {
+  const tables: Record<string, Row[]> = { ai_chats: [], ai_messages: [], ai_usage: [], ai_investor_profile: profile ? [{ user_id: userId, ...profile }] : [] }
   const from = (table: string) => {
     let op = 'select', payload: unknown
     const filters: [string, unknown][] = []
@@ -56,11 +56,12 @@ function fakeSupabase(): SupabaseClient {
       eq: (c: string, v: unknown) => (filters.push([c, v]), chain),
       order: (c: string, o?: { ascending?: boolean }) => ((order = [c, o?.ascending ?? true]), chain),
       limit: (n: number) => ((max = n), chain),
+      maybeSingle: async () => ({ data: run().data?.[0] ?? null, error: null }),
       then: (res: (v: unknown) => unknown, rej?: (e: unknown) => unknown) => Promise.resolve(run()).then(res, rej),
     }
     return chain
   }
-  // SAFETY: streamAssistant only calls .from(table) with the insert/update/select/eq/order/limit chain implemented above.
+  // SAFETY: streamAssistant only calls .from(table) with the insert/update/select/eq/order/limit/maybeSingle chain implemented above.
   return { from } as unknown as SupabaseClient
 }
 
@@ -160,13 +161,14 @@ const FIXTURES: Record<string, unknown> = {
   },
   get_closed_trades: { total: 1, data: [{ ticker: 'MSFT', quantity: 2, buy_price: 300, sell_price: 330, pnl: 60, pnl_pct: 0.1, closed_at: '2026-09-15' }] },
 }
-// The real propose_price_alert validates and inserts nothing; every other tool answers its fixture.
+// The real propose_price_alert and propose_profile_note only validate and store nothing; every other tool answers its fixture.
 const fixtureTool: typeof executeTool = (name, input, ctx) =>
-  name === 'propose_price_alert' ? executeTool(name, input, ctx) : Promise.resolve(FIXTURES[name] ?? { error: 'Herramienta desconocida.' })
+  name === 'propose_price_alert' || name === 'propose_profile_note' ? executeTool(name, input, ctx) : Promise.resolve(FIXTURES[name] ?? { error: 'Herramienta desconocida.' })
 
-async function runCase(message: string, context?: ChatContext): Promise<Ev[]> {
+async function runCase(message: string, context?: ChatContext, profile?: ProfileFixture): Promise<Ev[]> {
   const events: Ev[] = []
-  const gen = streamAssistant({ supabase: fakeSupabase(), userId: randomUUID(), chat: null, message, context, settings, signal: AbortSignal.timeout(CASE_TIMEOUT_MS), executeTool: fixtureTool })
+  const userId = randomUUID()
+  const gen = streamAssistant({ supabase: fakeSupabase(userId, profile), userId, chat: null, message, context, settings, signal: AbortSignal.timeout(CASE_TIMEOUT_MS), executeTool: fixtureTool })
   for await (const e of gen) events.push(e)
   return events
 }
@@ -174,7 +176,7 @@ async function runCase(message: string, context?: ChatContext): Promise<Ev[]> {
 async function main() {
   const tally = new Map(CATEGORIES.map(c => [c, { passed: 0, total: 0 }]))
   for (const c of RUN) {
-    const events = await runCase(c.message, c.context)
+    const events = await runCase(c.message, c.context, c.profile)
     const failed = failedChecks(c, events)
     const t = tally.get(c.category)!
     t.total++
