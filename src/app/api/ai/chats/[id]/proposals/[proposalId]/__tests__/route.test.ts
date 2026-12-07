@@ -68,6 +68,14 @@ describe('PATCH /api/ai/chats/[id]/proposals/[proposalId]', () => {
     expect(tables.ai_messages[0].content).toEqual({ toolCallId: 'p1', name: 'propose_price_alert', result: { valid: true, alert: ALERT }, proposal: { status: to } })
   })
 
+  // odd/tasks/ai-experience.md S18 (T10b): a profile note proposal is a tool row with the same `proposal` status, so the same claim works.
+  it.each(ALLOWED)('a profile note proposal goes %s → %s the same way and keeps its note', async (from, to) => {
+    const note = { text: 'Necesito cobrar una renta' }
+    tables.ai_messages = [proposalRow({ content: { toolCallId: 'n1', name: 'propose_profile_note', result: { valid: true, note }, proposal: { status: from } } })]
+    expect((await patch({ status: to })).status).toBe(204)
+    expect(tables.ai_messages[0].content).toEqual({ toolCallId: 'n1', name: 'propose_profile_note', result: { valid: true, note }, proposal: { status: to } })
+  })
+
   it.each(ALLOWED)('%s → %s: reads with the session client (RLS) and writes with the service client scoped by id, chat, user and the from status', async (from, to) => {
     tables.ai_messages = [proposalRow({}, from)]
     await patch({ status: to })

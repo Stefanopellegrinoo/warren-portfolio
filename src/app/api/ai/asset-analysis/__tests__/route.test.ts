@@ -330,7 +330,8 @@ describe('POST /api/ai/asset-analysis', () => {
     expect(up.table).toBe('ai_asset_analyses')
     expect(up.payload).toEqual({ user_id: 'u1', ticker: 'MELI', as_of: '2026-06-30', text: fullText, provider: 'opencode-go', model: 'kimi-k3' })
     expect(up.opts).toEqual({ onConflict: 'user_id,ticker,as_of', ignoreDuplicates: true })
-    expect(ops.map(o => o.op)).toEqual(['select', 'upsert', 'select']) // the check, the insert, the re-read
+    // The investor profile read (T10b) is another table: only the analyses' own operations are in order here.
+    expect(ops.filter(o => o.table === 'ai_asset_analyses').map(o => o.op)).toEqual(['select', 'upsert', 'select']) // the check, the insert, the re-read
   })
 
   it('a newer balance is a new row: the old one stays', async () => {

@@ -52,8 +52,15 @@ const HELD = { id: 'row-id', user_id: 'u1', ticker: 'MELI', quantity: 3, avg_cos
 
 let usageInserts: object[]
 let usageError: unknown
+// The investor profile (T10b): a stored row, or a failing read.
+let profileRow: object | null
+let profileError: unknown
 const supabase = {
   from: (table: string) => {
+    if (table === 'ai_investor_profile') {
+      const q = { select: () => q, eq: () => q, maybeSingle: async () => ({ data: profileRow, error: profileError }) }
+      return q
+    }
     if (table !== 'ai_usage') throw new Error(`unexpected table ${table}`)
     return { insert: async (p: object) => { usageInserts.push(p); return { error: usageError } } }
   },
@@ -75,6 +82,8 @@ beforeEach(() => {
   mockAssetPage.mockReset().mockResolvedValue(page({ ticker: 'BCBA:YPFD', name: 'YPF Sociedad Anónima' }))
   usageInserts = []
   usageError = null
+  profileRow = null
+  profileError = null
   vi.spyOn(console, 'error').mockImplementation(() => {})
   vi.spyOn(console, 'warn').mockImplementation(() => {})
 })
@@ -449,5 +458,49 @@ describe('generateOnAnalysis', () => {
     const out = await runOn()
     expect([...(out as { text: string }).text]).toHaveLength(4000)
     expect(usageInserts).toEqual([expect.objectContaining({ user_id: 'u1', chat_id: null, kind: 'answer', input_tokens: 900, output_tokens: 120 })])
+  })
+})
+
+// odd/tasks/ai-experience.md S18, S19 (T10b): the analyses read the investor profile, read-only.
+describe('the analyses and the investor profile', () => {
+  const PROFILE = { objective: 'ahorro', horizon: '3-5', risk: 'media', experience: 'avanzada', currency: 'ARS', free_text: 'Sin apuro.', recommendation_level: 'perfil', notes: [{ id: 'n', text: 'Evito la cripto', created_at: 't' }], updated_at: 't' }
+
+  it.each([
+    ['a company', () => run()],
+    ['an ON', () => runOn()],
+  ])('%s: the system prompt carries the profile block and its level before the task instruction', async (_n, go) => {
+    profileRow = PROFILE
+    reply(text('- uno'), done())
+    await go()
+    const system = request().system as string
+    expect(system).toContain('Perfil del inversor')
+    expect(system).toContain('- Objetivo: ahorrar y preservar')
+    expect(system).toContain(`  - ${JSON.stringify('Evito la cripto')}`)
+    expect(system).toContain('si algo encaja con su perfil')
+    expect(system.indexOf('Perfil del inversor')).toBeLessThan(system.indexOf('Tarea:'))
+    expect(request().messages[0].content).not.toContain('Evito la cripto')
+  })
+
+  it.each([
+    ['a company', () => run()],
+    ['an ON', () => runOn()],
+  ])('%s: without a profile, or with one that cannot be read, the analysis is written as before', async (_n, go) => {
+    reply(text('- uno'), done())
+    expect(await go()).toMatchObject({ kind: 'ready' })
+    expect(request().system).not.toContain('Perfil del inversor')
+    mockStreamChat.mockClear()
+    profileError = { message: 'boom: secret sql detail' }
+    reply(text('- uno'), done())
+    expect(await go()).toMatchObject({ kind: 'ready' })
+    expect(request().system).not.toContain('Perfil del inversor')
+    expect(JSON.stringify((console.error as unknown as { mock: { calls: unknown[] } }).mock.calls)).not.toContain('secret sql detail')
+  })
+
+  it('the notice at the end of the analysis is still the fixed one at every level', async () => {
+    for (const level of ['datos', 'opinion', 'perfil']) {
+      profileRow = { ...PROFILE, recommendation_level: level }
+      reply(text('- uno'), done())
+      expect(await run()).toMatchObject({ text: `- uno\n\n${ADVICE_NOTICE}` })
+    }
   })
 })

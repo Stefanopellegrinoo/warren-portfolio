@@ -55,11 +55,12 @@ beforeEach(() => {
 })
 
 describe('AI_TOOLS', () => {
-  it('lists the eleven tools, each an object schema with an English description', () => {
-    expect(AI_TOOLS.map(t => t.name)).toEqual(['get_portfolio', 'get_quotes', 'get_transactions', 'get_closed_trades', 'get_price_alerts', 'propose_price_alert', 'get_fundamentals', 'get_on_details', 'get_performance', 'get_ar_context', 'get_news'])
+  it('lists the twelve tools, each an object schema with an English description', () => {
+    expect(AI_TOOLS.map(t => t.name)).toEqual(['get_portfolio', 'get_quotes', 'get_transactions', 'get_closed_trades', 'get_price_alerts', 'propose_price_alert', 'get_fundamentals', 'get_on_details', 'get_performance', 'get_ar_context', 'get_news', 'propose_profile_note'])
     for (const t of AI_TOOLS) {
       expect(t.inputSchema.type).toBe('object')
-      expect(t.description).toMatch(/USD/)
+      // every tool talks about amounts, except the one that proposes a note about the user
+      if (t.name !== 'propose_profile_note') expect(t.description).toMatch(/USD/)
     }
   })
 
@@ -513,5 +514,41 @@ describe('propose_price_alert', () => {
 
   it('rejects an input that is not an object', async () => {
     expect(await executeTool('propose_price_alert', 'GGAL', idle())).toEqual({ error: 'Entrada inválida.' })
+  })
+})
+
+// odd/tasks/ai-experience.md S18 (T10b): a note about the user, proposed by the model and stored only by the user's click.
+describe('propose_profile_note', () => {
+  it('says it saves nothing: the note is stored only after the user confirms it in the app', () => {
+    const t = AI_TOOLS.find(x => x.name === 'propose_profile_note')!
+    expect(t.description).toMatch(/creates nothing|saves nothing/i)
+    expect(t.description).toMatch(/confirm/i)
+    expect(t.description).toMatch(/200 characters/)
+    expect(t.inputSchema).toMatchObject({ type: 'object', required: ['text'] })
+  })
+
+  it('returns the cleaned note of a valid proposal and touches nothing: no database, no service client', async () => {
+    const { supabase, calls } = fakeSupabase({ data: [] })
+    const out = await executeTool('propose_profile_note', { text: '  Necesito cobrar una renta\ntodos los meses ' }, ctxWith(supabase))
+    expect(out).toEqual({ valid: true, note: { text: 'Necesito cobrar una renta todos los meses' } })
+    expect(calls).toEqual([])
+    expect(h.createServiceClient).not.toHaveBeenCalled()
+  })
+
+  it('strips control and invisible characters', async () => {
+    expect(await executeTool('propose_profile_note', { text: 'Prefiero\u0000 no\u200b arriesgar' }, idle())).toEqual({ valid: true, note: { text: 'Prefiero no arriesgar' } })
+  })
+
+  it('reports why a note is invalid, in Spanish, so the model can fix it: empty, over 200 characters', async () => {
+    const error = 'La nota debe tener entre 1 y 200 caracteres.'
+    expect(await executeTool('propose_profile_note', { text: '   ' }, idle())).toEqual({ valid: false, error })
+    expect(await executeTool('propose_profile_note', { text: 'x'.repeat(201) }, idle())).toEqual({ valid: false, error })
+    expect(await executeTool('propose_profile_note', { text: 'x'.repeat(200) }, idle())).toMatchObject({ valid: true })
+  })
+
+  it('rejects an input without a text string', async () => {
+    expect(await executeTool('propose_profile_note', {}, idle())).toEqual({ error: 'Entrada inválida en "text".' })
+    expect(await executeTool('propose_profile_note', { text: 5 }, idle())).toEqual({ error: 'Entrada inválida en "text".' })
+    expect(await executeTool('propose_profile_note', 'hola', idle())).toEqual({ error: 'Entrada inválida.' })
   })
 })

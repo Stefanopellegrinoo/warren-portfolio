@@ -166,7 +166,8 @@ describe('GET /api/ai/summary', () => {
     expect(up.table).toBe('ai_daily_summaries')
     expect(up.payload).toEqual({ user_id: 'u1', day: TODAY, text: '- uno\n- dos', provider: 'opencode-go', model: 'kimi-k3' })
     expect(up.opts).toEqual({ onConflict: 'user_id,day', ignoreDuplicates: true })
-    expect(ops.map(o => o.op)).toEqual(['select', 'upsert', 'select']) // the re-read follows the insert
+    // The investor profile read (T10b) is another table: only the summaries' own operations are in order here.
+    expect(ops.filter(o => o.table === 'ai_daily_summaries').map(o => o.op)).toEqual(['select', 'upsert', 'select']) // the re-read follows the insert
   })
 
   it('two requests at once end with one row and the same summary', async () => {

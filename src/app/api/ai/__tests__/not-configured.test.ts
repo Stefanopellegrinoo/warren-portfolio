@@ -19,6 +19,8 @@ const usage = await import('../usage/route')
 const plan = await import('../plan/route')
 const summary = await import('../summary/route')
 const analysis = await import('../asset-analysis/route')
+const profile = await import('../profile/route')
+const notes = await import('../profile/notes/route')
 const one = await import('../chats/[id]/route')
 const proposal = await import('../chats/[id]/proposals/[proposalId]/route')
 
@@ -38,6 +40,11 @@ const cases: [string, () => Promise<Response>][] = [
   ['GET summary', () => summary.GET()],
   ['GET asset-analysis', () => analysis.GET(new NextRequest('http://localhost/x?ticker=MELI'))],
   ['POST asset-analysis', () => analysis.POST(req('POST', { ticker: 'MELI' }))],
+  ['GET profile', () => profile.GET()],
+  ['PUT profile', () => profile.PUT(req('PUT', { risk: 'baja' }))],
+  ['DELETE profile', () => profile.DELETE()],
+  ['PATCH profile notes', () => notes.PATCH(new NextRequest('http://localhost/x', { method: 'PATCH', body: JSON.stringify({ text: 'x' }), headers: { 'content-type': 'application/json' } }))],
+  ['DELETE profile notes', () => notes.DELETE(new NextRequest('http://localhost/x?id=n1', { method: 'DELETE' }))],
   ['GET chat', () => one.GET(req('GET'), { params: { id: CHAT } })],
   ['DELETE chat', () => one.DELETE(req('DELETE'), { params: { id: CHAT } })],
   ['PATCH proposal', () => proposal.PATCH(req('PATCH', { status: 'created' }), { params: { id: CHAT, proposalId: 'p1' } })],
