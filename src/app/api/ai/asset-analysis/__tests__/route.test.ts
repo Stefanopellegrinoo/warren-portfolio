@@ -23,6 +23,8 @@ vi.mock('@/lib/ai/providers', () => ({ streamChat: (...a: unknown[]) => mockStre
 vi.mock('@/lib/positions-payload', () => ({ loadPositionsPayload: async () => ({ body: { positions: [], onPositions: [], summary: { total_market_value: 0 } }, cacheable: null }) }))
 const mockPage = vi.fn()
 const mockStatements = vi.fn()
+const mockCatalog = vi.fn()
+vi.mock('@/lib/on-catalog', async importOriginal => ({ ...(await importOriginal<typeof import('@/lib/on-catalog')>()), loadOnAnalyses: (...a: unknown[]) => mockCatalog(...a) }))
 vi.mock('@/lib/fundamentals/service', async importOriginal => ({
   ...(await importOriginal<typeof import('@/lib/fundamentals/service')>()),
   getAssetPage: (...a: unknown[]) => mockPage(...a),
@@ -87,6 +89,14 @@ const page = (asOf: string | null = '2026-06-30', ticker = 'MELI') => ({
   ticker, name: 'MercadoLibre', exchange: 'NASDAQ', price: 1, currency: 'USD', supported: true, listing: null, bymaListing: false, peers: [], sources: {}, profile: null,
   metrics: Object.fromEntries(METRICS.map(d => [d.id, { id: d.id, today: 1, history: { quarterly: [], ttm: [], annual: [] }, since: null, asOf, source: 'tradingview' }])),
 })
+const ISIN = 'ARYPF0000012'
+const onAnalysis = () => ({
+  row: {
+    isin: ISIN, tickerO: 'YMCJO', tickerD: 'YMCJD', issuer: 'YPF S.A.', currency: 'USD', currencyLabel: 'USD MEP', status: 'ok', price: 101.5,
+    ytmPct: 8.1234, mdYears: 3.456, paridadPct: 99.87, currentYieldPct: 8.9, spreadBp: 312.6, nextPayDate: '2027-02-03', nextPayAmountPct: 4.5, maturityDate: '2027-09-01',
+  },
+  detail: { asOf: '2026-12-05', schedule: [{ date: '2027-02-01', payDate: '2027-02-03', couponPct: 4.5, amortPct: 100, residualBeforePct: 100 }] },
+})
 const reply = (...events: StreamEvent[]) => mockStreamChat.mockImplementation(async function* () { yield* events })
 const text = (t: string): StreamEvent => ({ type: 'text', text: t })
 const done: StreamEvent = { type: 'done', stopReason: 'end' }
@@ -113,6 +123,7 @@ beforeEach(() => {
   mockStreamChat.mockReset()
   mockPage.mockReset().mockResolvedValue(page())
   mockStatements.mockReset().mockResolvedValue({ yahoo: null, tradingview: null, sources: {} })
+  mockCatalog.mockReset().mockResolvedValue({ analyses: [onAnalysis()], asOf: '2026-12-05', stale: false, prices: { ok: true, quiet: false, fetchedAt: null } })
   logs = [vi.spyOn(console, 'log'), vi.spyOn(console, 'info'), vi.spyOn(console, 'warn'), vi.spyOn(console, 'error')].map(s => s.mockImplementation(() => {}))
 })
 afterEach(() => { vi.useRealTimers(); vi.restoreAllMocks() })
@@ -425,5 +436,101 @@ describe('POST /api/ai/asset-analysis', () => {
     reply(text('- uno'), { type: 'done', stopReason: 'end', usage: { inputTokens: 10, outputTokens: 5 } })
     await post()
     expect(ops.filter(o => o.table === 'ai_usage')).toEqual([expect.objectContaining({ op: 'insert', payload: expect.objectContaining({ kind: 'answer', chat_id: null, user_id: 'u1' }) })])
+  })
+})
+
+// odd/tasks/ai-experience.md S13, T9d: an ON's ISIN is accepted as `ticker`. The analysis is stored under (user, ISIN, the ON
+// data's date) and the model gets the ON's block; the asset page is never read for the ON itself.
+describe('with an ISIN as the ticker (the ON page)', () => {
+  const ON_AS_OF = '2026-12-05'
+  const onRow = (over: Row = {}) => row({ ticker: ISIN, as_of: ON_AS_OF, text: '- guardado de la ON', ...over })
+  const sentData = () => String((mockStreamChat.mock.calls[0][0] as { messages: { content: string }[] }).messages[0].content)
+
+  it('GET reads the stored analysis for the ON data date from the catalog, with no model call and no page read', async () => {
+    rows = [onRow(), row({ text: '- otra' })]
+    const res = await get(`?ticker=${ISIN.toLowerCase()}`)
+    expect(res.status).toBe(200)
+    expect(await res.json()).toEqual({ status: 'ready', analysis: shown(rows[0]) })
+    expect(mockCatalog).toHaveBeenCalledWith(session, { isin: ISIN })
+    expect(mockPage).not.toHaveBeenCalled()
+    expect(mockStreamChat).not.toHaveBeenCalled()
+    expect(ops[0].filters).toEqual([['user_id', 'u1'], ['ticker', ISIN], ['as_of', ON_AS_OF]])
+  })
+
+  it('GET with nothing stored is none; with only an older data date it is stale with the previous one', async () => {
+    expect(await (await get(`?ticker=${ISIN}`)).json()).toEqual({ status: 'none' })
+    rows = [onRow({ as_of: '2026-11-01', text: '- viejo' })]
+    expect(await (await get(`?ticker=${ISIN}`)).json()).toEqual({ status: 'none', stale: true, previous: shown(rows[0]) })
+    expect(mockStreamChat).not.toHaveBeenCalled()
+  })
+
+  it('an ISIN that is not in the catalog is a 404, a catalog failure a 500 without its message; no model call', async () => {
+    mockCatalog.mockResolvedValue({ analyses: [], asOf: null, stale: true, prices: { ok: false, fetchedAt: null } })
+    expect((await get(`?ticker=${ISIN}`)).status).toBe(404)
+    expect((await post({ ticker: ISIN })).status).toBe(404)
+    mockCatalog.mockRejectedValue(new Error('boom: secret sql detail'))
+    const res = await post({ ticker: ISIN })
+    expect(res.status).toBe(500)
+    expect(JSON.stringify(await res.json())).not.toContain('secret sql')
+    expect(mockStreamChat).not.toHaveBeenCalled()
+  })
+
+  it('without settings GET is not_set_up and POST a 409, before the catalog is read', async () => {
+    stored = null
+    expect(await (await get(`?ticker=${ISIN}`)).json()).toEqual({ status: 'not_set_up' })
+    expect((await post({ ticker: ISIN })).status).toBe(409)
+    expect(mockCatalog).not.toHaveBeenCalled()
+  })
+
+  it('POST generates with the ON\'s block, stores under (user, ISIN, data date) on conflict do nothing and answers ready', async () => {
+    reply(text('- **Rendimiento:** 8,1 %.'), done)
+    const res = await post({ ticker: ISIN.toLowerCase() })
+    expect(res.status).toBe(200)
+    const fullText = `- **Rendimiento:** 8,1 %.\n\n${ADVICE_NOTICE}`
+    expect(await res.json()).toEqual({ status: 'ready', analysis: { ticker: ISIN, asOf: ON_AS_OF, text: fullText, provider: 'opencode-go', model: 'kimi-k3', createdAt: '2026-12-06T15:00:00.000Z' } })
+    expect(mockStreamChat).toHaveBeenCalledTimes(1)
+    expect(sentData()).toContain(`"isin":"${ISIN}"`)
+    expect(sentData()).toContain('"tir_pct":8.12')
+    expect(mockRateLimit).toHaveBeenCalledWith('rl:ai-asset-analysis:u1', 5, 60)
+    const up = generations()[0]
+    expect(up.payload).toEqual({ user_id: 'u1', ticker: ISIN, as_of: ON_AS_OF, text: fullText, provider: 'opencode-go', model: 'kimi-k3' })
+    expect(up.opts).toEqual({ onConflict: 'user_id,ticker,as_of', ignoreDuplicates: true })
+  })
+
+  it('POST for a mapped issuer reads that company\'s page (once) and sends its reading; the ON data date is the key, not the balance date', async () => {
+    mockPage.mockResolvedValue(page('2026-06-30', 'BCBA:YPFD'))
+    reply(text('- uno'), done)
+    const body = await (await post({ ticker: ISIN })).json()
+    expect(mockPage).toHaveBeenCalledTimes(1)
+    expect(mockPage).toHaveBeenCalledWith('BCBA:YPFD')
+    expect(sentData()).toContain('"issuer_company":{"ticker":"BCBA:YPFD"')
+    expect(body.analysis.asOf).toBe(ON_AS_OF)
+  })
+
+  it('POST for an analysis already stored for this data date returns it: no model call, no write, no issuer read', async () => {
+    rows = [onRow()]
+    expect(await (await post({ ticker: ISIN })).json()).toEqual({ status: 'ready', analysis: shown(rows[0]) })
+    expect(mockStreamChat).not.toHaveBeenCalled()
+    expect(mockPage).not.toHaveBeenCalled()
+    expect(writes()).toEqual([])
+  })
+
+  it('a text that breaks the output rail, a provider error and a key echoed in the error: the same fixed answers, nothing stored, no key in a log', async () => {
+    reply(text('- ```js\nx\n```'), done)
+    expect(await (await post({ ticker: ISIN })).json()).toEqual({ status: 'error', message: ANALYSIS_ERROR })
+    reply({ type: 'error', message: `401 invalid key ${KEY}` })
+    expect(JSON.stringify(await (await post({ ticker: ISIN })).json())).not.toContain(KEY)
+    expect(rows).toEqual([])
+    expect(logged()).not.toContain(KEY)
+  })
+
+  it('records the usage once, with no chat; a company ticker still never reads the catalog', async () => {
+    reply(text('- uno'), { type: 'done', stopReason: 'end', usage: { inputTokens: 10, outputTokens: 5 } })
+    await post({ ticker: ISIN })
+    expect(ops.filter(o => o.table === 'ai_usage')).toHaveLength(1)
+    mockCatalog.mockClear()
+    reply(text('- uno'), done)
+    await post({ ticker: 'MELI' })
+    expect(mockCatalog).not.toHaveBeenCalled()
   })
 })

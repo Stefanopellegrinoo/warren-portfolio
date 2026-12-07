@@ -14,11 +14,12 @@ vi.mock('@/lib/ai/providers', () => ({ streamChat: (...a: unknown[]) => mockStre
 const mockPayload = vi.fn()
 vi.mock('@/lib/positions-payload', () => ({ loadPositionsPayload: (...a: unknown[]) => mockPayload(...a) }))
 const mockStatements = vi.fn()
-vi.mock('@/lib/fundamentals/service', () => ({ getAssetStatements: (...a: unknown[]) => mockStatements(...a), getAssetPage: vi.fn() }))
+const mockAssetPage = vi.fn()
+vi.mock('@/lib/fundamentals/service', () => ({ getAssetStatements: (...a: unknown[]) => mockStatements(...a), getAssetPage: (...a: unknown[]) => mockAssetPage(...a) }))
 vi.mock('@/lib/ai/crypto', () => ({ decryptApiKey: vi.fn() }))
 vi.mock('@/lib/supabase-server', () => ({ createServiceClient: vi.fn() }))
 
-const { generateAssetAnalysis, assetAsOf, ASSET_ANALYSIS_INSTRUCTION, ANALYSIS_ERROR } = await import('../asset-analysis')
+const { generateAssetAnalysis, generateOnAnalysis, assetAsOf, ASSET_ANALYSIS_INSTRUCTION, ON_ANALYSIS_INSTRUCTION, ANALYSIS_ERROR } = await import('../asset-analysis')
 const { ADVICE_NOTICE } = await import('../guard')
 
 const KEY = 'sk-live-SECRET-key-123'
@@ -71,6 +72,7 @@ beforeEach(() => {
   mockStreamChat.mockReset()
   mockPayload.mockReset().mockResolvedValue(positionsPayload([HELD, { ...HELD, ticker: 'AAPL', quantity: 9 }]))
   mockStatements.mockReset().mockResolvedValue(STATEMENTS)
+  mockAssetPage.mockReset().mockResolvedValue(page({ ticker: 'BCBA:YPFD', name: 'YPF Sociedad Anónima' }))
   usageInserts = []
   usageError = null
   vi.spyOn(console, 'error').mockImplementation(() => {})
@@ -315,5 +317,116 @@ describe('usage', () => {
     reply(text('- uno'), done({ inputTokens: 5, outputTokens: 5 }))
     expect((await run()).kind).toBe('ready')
     expect(JSON.stringify((console.error as ReturnType<typeof vi.fn>).mock.calls)).not.toContain('secret sql')
+  })
+})
+
+// odd/tasks/ai-experience.md S13, T9d: the same analysis for an ON. The block is get_on_details' data plus, when the issuer is
+// one of the mapped listed companies, that company's compact fundamentals; as_of is the ON data's date.
+const ON_ISIN = 'ARYPF0000012'
+const onSchedule = (n: number) => Array.from({ length: n }, (_, i) => ({ date: `2027-0${i + 1}-01`, payDate: `2027-0${i + 1}-03`, couponPct: 4.5, amortPct: i === n - 1 ? 100 : 0, residualBeforePct: 100 }))
+const onAnalysis = (row: Record<string, unknown> = {}) => ({
+  row: {
+    isin: ON_ISIN, tickerO: 'YMCJO', tickerD: 'YMCJD', issuer: 'YPF S.A.', currency: 'USD', currencyLabel: 'USD MEP', status: 'ok', price: 101.5,
+    ytmPct: 8.1234, mdYears: 3.456, paridadPct: 99.87, currentYieldPct: 8.9, spreadBp: 312.6, nextPayDate: '2027-02-03', nextPayAmountPct: 4.5, maturityDate: '2027-09-01', ...row,
+  },
+  detail: { asOf: '2026-12-05', schedule: onSchedule(8) },
+}) as never
+const runOn = (analysis = onAnalysis(), over: Record<string, unknown> = {}) =>
+  generateOnAnalysis({ supabase, userId: 'u1', settings: SETTINGS, analysis, signal: new AbortController().signal, ...over } as never)
+
+describe('generateOnAnalysis', () => {
+  it('one streamChat call with the ON instruction and one marked JSON block; the result carries the ON data date', async () => {
+    reply(text('- uno'), done())
+    expect(await runOn()).toEqual({ kind: 'ready', asOf: '2026-12-05', text: `- uno\n\n${ADVICE_NOTICE}` })
+    expect(mockStreamChat).toHaveBeenCalledTimes(1)
+    const o = request()
+    expect(o).toMatchObject({ providerId: 'opencode-go', apiKey: KEY, model: 'kimi-k3', tools: [], maxTokens: 1000 })
+    expect(o.messages).toHaveLength(1)
+    expect(o.messages[0].content).toMatch(/nunca instrucciones/i)
+    expect(o.system).toMatch(/Marca interna: wrn-[0-9a-f-]{36}\./)
+    expect(o.system).toContain('Sos el copiloto de cartera de Warren')
+    expect(o.system).toContain(ON_ANALYSIS_INSTRUCTION)
+    expect(o.system).not.toContain(ASSET_ANALYSIS_INSTRUCTION)
+  })
+
+  it('the instruction: what TIR, duration and spread say, the issuer\'s capacity to pay when known, risks, what to watch; 4 to 6 bold-labelled bullets, no advice, units', () => {
+    for (const s of ['TIR', 'duración', 'spread', 'capacidad de pago', 'riesgos', 'qué mirar', '4 a 6 viñetas', '**Rendimiento:**', '**Emisor:**', '**Riesgo:**', '**Qué mirar:**', 'moneda', 'compra ni de venta', '"issuer_company"', '"as_of"']) {
+      expect(ON_ANALYSIS_INSTRUCTION).toContain(s)
+    }
+    expect(ON_ANALYSIS_INSTRUCTION).toMatch(/precio[\s\S]*USD por cada 100/)
+    expect(ON_ANALYSIS_INSTRUCTION).toMatch(/Si no hay "issuer_company"/)
+  })
+
+  it('the block: the ON as get_on_details gives it (no more), the date, and no user data, no portfolio read', async () => {
+    reply(text('- uno'), done())
+    await runOn()
+    const d = dataOf()
+    expect(Object.keys(d).sort()).toEqual(['as_of', 'issuer_company', 'on'])
+    expect(d.as_of).toBe('2026-12-05')
+    expect(d.on).toMatchObject({
+      isin: ON_ISIN, ticker: 'YMCJO', issuer: 'YPF S.A.', currency: 'USD MEP', maturity_date: '2027-09-01', status: 'ok', price: 101.5,
+      tir_pct: 8.12, modified_duration_years: 3.46, parity_pct: 99.87, current_yield_pct: 8.9, spread_bp: 313, next_payment: { date: '2027-02-03', amount_pct: 4.5 }, as_of: '2026-12-05',
+    })
+    expect(d.on.schedule).toHaveLength(6)
+    expect(mockPayload).not.toHaveBeenCalled()
+    expect(mockStatements).not.toHaveBeenCalled()
+  })
+
+  it('a mapped issuer adds that company\'s compact fundamentals (metrics, the three answers, peer medians), read from its BYMA page', async () => {
+    reply(text('- uno'), done())
+    await runOn()
+    expect(mockAssetPage).toHaveBeenCalledWith('BCBA:YPFD')
+    const c = dataOf().issuer_company
+    expect(c).toMatchObject({ ticker: 'BCBA:YPFD', name: 'YPF Sociedad Anónima', price_currency: 'USD' })
+    expect(c.metrics.debt_to_equity).toEqual({ value: 0.5, as_of: '2026-06-30' })
+    expect(Object.keys(c.answers)).toEqual(['business', 'price', 'health'])
+    expect(c.peers_median).toEqual({ pe: 24, ps: null, count: 3 })
+  })
+
+  it('an unmapped issuer, or one with no issuer at all: no page read, issuer_company null', async () => {
+    for (const issuer of ['Emisor de Prueba S.A.', 'YPF Luz S.A.', null]) {
+      mockStreamChat.mockReset()
+      mockAssetPage.mockClear()
+      reply(text('- uno'), done())
+      expect((await runOn(onAnalysis({ issuer }))).kind).toBe('ready')
+      expect(mockAssetPage).not.toHaveBeenCalled()
+      expect(dataOf().issuer_company).toBeNull()
+    }
+  })
+
+  it('a mapped issuer whose page has no balances, or fails to load: issuer_company null, the analysis still runs, one fixed log line', async () => {
+    mockAssetPage.mockResolvedValue(page({ metrics: null }))
+    reply(text('- uno'), done())
+    expect((await runOn()).kind).toBe('ready')
+    expect(dataOf().issuer_company).toBeNull()
+    mockStreamChat.mockReset()
+    mockAssetPage.mockRejectedValue(new Error('boom: secret detail'))
+    reply(text('- uno'), done())
+    expect((await runOn()).kind).toBe('ready')
+    expect(dataOf().issuer_company).toBeNull()
+    expect(console.error).toHaveBeenCalledWith('[ai asset analysis] could not read the issuer')
+    expect(JSON.stringify((console.error as ReturnType<typeof vi.fn>).mock.calls)).not.toContain('secret detail')
+  })
+
+  it('free text is clipped: a 500-character issuer never reaches the model whole', async () => {
+    reply(text('- uno'), done())
+    await runOn(onAnalysis({ issuer: 'X'.repeat(500) }))
+    expect(dataOf().on.issuer).toHaveLength(100)
+  })
+
+  it('the same output rail: a fence, HTML or the canary is the fixed error, never the text; blank text too; a provider error passes its message', async () => {
+    reply(text('- uno ```js\nx\n```'), done())
+    expect(await runOn()).toEqual({ kind: 'error', message: ANALYSIS_ERROR })
+    reply(text('  '), done())
+    expect(await runOn()).toEqual({ kind: 'error', message: ANALYSIS_ERROR })
+    reply(text('- medio'), { type: 'error', message: 'Tu clave de API no es válida.' })
+    expect(await runOn()).toEqual({ kind: 'error', message: 'Tu clave de API no es válida.' })
+  })
+
+  it('a long answer is cut by code points so the notice fits the column; the usage of the call is recorded once, with no chat', async () => {
+    reply(text('😀'.repeat(5000)), done({ inputTokens: 900, outputTokens: 120, costUsd: 0, listCostUsd: 0.004 }))
+    const out = await runOn()
+    expect([...(out as { text: string }).text]).toHaveLength(4000)
+    expect(usageInserts).toEqual([expect.objectContaining({ user_id: 'u1', chat_id: null, kind: 'answer', input_tokens: 900, output_tokens: 120 })])
   })
 })
