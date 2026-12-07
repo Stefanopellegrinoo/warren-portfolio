@@ -314,6 +314,25 @@ describe('get_on_details', () => {
     expect(r.schedule).toHaveLength(6)
   })
 
+  // R3-005: the schedule's dates and the data's date are ISO strings (YYYY-MM-DD), compared as text.
+  it('every flow before the data date is an empty schedule, whether nextPayDate is null or stale', async () => {
+    const past = { ...onAnalysis(), detail: { asOf: '2026-12-05', schedule: [{ date: '2026-10-01', payDate: '2026-10-03', couponPct: 4.5, amortPct: 0, residualBeforePct: 100 }, { date: '2026-11-01', payDate: '2026-11-03', couponPct: 4.5, amortPct: 100, residualBeforePct: 100 }] } }
+    for (const nextPayDate of [null, '2027-02-03']) {
+      h.loadOnAnalyses.mockResolvedValue(catalog([{ ...past, row: { ...past.row, nextPayDate, nextPayAmountPct: null } }]))
+      const r: any = await executeTool('get_on_details', { ticker_or_isin: ISIN }, idle())
+      expect(r.schedule).toEqual([])
+      expect(r.isin).toBe(ISIN)
+      expect(r.as_of).toBe('2026-12-05')
+    }
+  })
+
+  it('a flow paid on the data date still counts as next, one the day before does not (ISO dates compared as text)', async () => {
+    const flow = (payDate: string) => ({ date: payDate, payDate, couponPct: 1, amortPct: 0, residualBeforePct: 100 })
+    h.loadOnAnalyses.mockResolvedValue(catalog([{ ...onAnalysis({ nextPayDate: null }), detail: { asOf: '2026-12-05', schedule: [flow('2026-12-04'), flow('2026-12-05'), flow('2026-12-06')] } }]))
+    const r: any = await executeTool('get_on_details', { ticker_or_isin: ISIN }, idle())
+    expect(r.schedule.map((s: any) => s.pay_date)).toEqual(['2026-12-05', '2026-12-06'])
+  })
+
   it('clips the issuer like the other third-party text', async () => {
     h.loadOnAnalyses.mockResolvedValue(catalog([onAnalysis({ issuer: 'X'.repeat(500) })]))
     const r: any = await executeTool('get_on_details', { ticker_or_isin: ISIN }, idle())

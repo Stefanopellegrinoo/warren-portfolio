@@ -23,6 +23,7 @@ type State =
   | { kind: 'hidden' }
 
 const URL = '/api/ai/asset-analysis'
+// The text of ANALYSIS_ERROR (lib/ai/asset-analysis.ts, a server module this client file cannot import); the card's test pins them equal.
 const FAILED = 'No pudimos armar el análisis. Probá de nuevo en un rato.'
 const READ_FAILED = 'No pudimos revisar si ya hay un análisis.'
 const FOCUS = 'focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring'

@@ -79,6 +79,7 @@ const { GET, POST } = await import('../route')
 const { encryptApiKey } = await import('@/lib/ai/crypto')
 const { ADVICE_NOTICE } = await import('@/lib/ai/guard')
 const { AssetError } = await import('@/lib/fundamentals/service')
+const { ANALYSIS_ERROR } = await import('@/lib/ai/asset-analysis')
 
 const KEY = 'sk-live-SECRET-key-123'
 const goSettings = () => ({ provider: 'opencode-go', model: 'kimi-k3', api_key_ciphertext: encryptApiKey(KEY, 'u1') })
@@ -269,7 +270,7 @@ describe('POST /api/ai/asset-analysis', () => {
     mockRateLimit.mockRejectedValue(new Error(`redis down at ${KEY}`))
     const res = await post()
     expect(res.status).toBe(200)
-    expect(await res.json()).toEqual({ status: 'error', message: expect.any(String) })
+    expect(await res.json()).toEqual({ status: 'error', message: ANALYSIS_ERROR })
     expect(mockStreamChat).not.toHaveBeenCalled()
     expect(rows).toEqual([])
     expect(logs[3].mock.calls).toEqual([['[API /ai/asset-analysis] rate limiter failed']])
@@ -351,6 +352,7 @@ describe('POST /api/ai/asset-analysis', () => {
     const body = await (await post()).json()
     expect(body.status).toBe('error')
     expect(JSON.stringify(body)).not.toContain('```')
+    expect(body.message).toBe(ANALYSIS_ERROR)
     expect(rows).toEqual([])
   })
 
@@ -389,7 +391,7 @@ describe('POST /api/ai/asset-analysis', () => {
     await vi.advanceTimersByTimeAsync(59_000)
     expect(seen?.aborted).toBe(false)
     await vi.advanceTimersByTimeAsync(1_500)
-    expect(await (await pending).json()).toEqual({ status: 'error', message: expect.any(String) })
+    expect(await (await pending).json()).toEqual({ status: 'error', message: ANALYSIS_ERROR })
     expect(seen?.aborted).toBe(true)
     expect(rows).toEqual([])
   })
