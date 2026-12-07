@@ -199,6 +199,14 @@ describe('generateAssetAnalysis', () => {
     expect(dataOf().position).toMatchObject({ quantity: 3, value: 600 })
   })
 
+  // review-cece03efb85b1313 R3-001: with both forms held, the exact ticker wins over the bare one listed first.
+  it('prefers the exact ticker when the portfolio holds both the bare and the prefixed form', async () => {
+    mockPayload.mockResolvedValue(positionsPayload([{ ...HELD, ticker: 'GGAL', quantity: 1 }, { ...HELD, ticker: 'BCBA:GGAL' }]))
+    reply(text('- uno'), done())
+    await run({ page: page({ ticker: 'BCBA:GGAL' }) })
+    expect(dataOf().position).toMatchObject({ quantity: 3 })
+  })
+
   it('does not mix two exchanges or two symbols: NASDAQ:GGAL is not BCBA:GGAL, GGALX is not GGAL', async () => {
     mockPayload.mockResolvedValue(positionsPayload([{ ...HELD, ticker: 'NASDAQ:GGAL' }, { ...HELD, ticker: 'GGALX' }]))
     reply(text('- uno'), done())
