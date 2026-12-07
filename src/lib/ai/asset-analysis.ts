@@ -39,7 +39,7 @@ export const ASSET_ANALYSIS_INSTRUCTION = [
 export const ON_ANALYSIS_INSTRUCTION = [
   'Tarea: analizá esta obligación negociable (ON) con los datos que van en el mensaje.',
   '- Escribí de 4 a 6 viñetas (cada una empieza con "- ") que cubran, en este orden: qué dicen su TIR, su duración y su spread; la capacidad de pago del emisor, solo si hay "issuer_company"; sus riesgos; y qué mirar. Empezá cada viñeta con su rótulo en negrita: "**Rendimiento:**", "**Emisor:**", "**Riesgo:**" o "**Qué mirar:**".',
-  '- Cada monto lleva su moneda: en "on", "price" es el precio de mercado en USD por cada 100 de valor nominal y "currency" la moneda de pago; los pagos del cronograma ("coupon_pct", "amort_pct", "residual_before_pct") son porcentajes del valor nominal original. "tir_pct", "parity_pct" y "current_yield_pct" ya vienen en porcentaje (8,1 = 8,1 %), "spread_bp" son puntos básicos sobre la curva soberana y "modified_duration_years" está en años; cada uno es null cuando no se pudo calcular (no lo menciones).',
+  '- Cada monto lleva su moneda: en "on", "price" es el precio de mercado en la moneda de "currency" (USD MEP, USD cable, ARS...) por cada 100 de valor nominal; los pagos del cronograma ("coupon_pct", "amort_pct", "residual_before_pct") son porcentajes del valor nominal original. "tir_pct", "parity_pct" y "current_yield_pct" ya vienen en porcentaje (8,1 = 8,1 %), "spread_bp" son puntos básicos sobre la curva soberana y "modified_duration_years" está en años; cada uno es null cuando no se pudo calcular (no lo menciones).',
   '- "issuer_company" es el balance de la empresa que emite: sus ratios son veces (1,5 = 1,5x), los márgenes, el ROE y el crecimiento ya vienen en porcentaje, los montos en USD y "price_currency" es la moneda de su cotización. Si no hay "issuer_company", no hables del balance del emisor ni de su capacidad de pago.',
   '- Sin recomendaciones de compra ni de venta, ni opiniones sobre si conviene comprar, mantener o vender. Usá solo los datos del mensaje, no inventes cifras; si un dato falta, no lo menciones.',
   '- "Qué mirar" son indicadores a seguir (precio, próximos pagos, el próximo balance del emisor), no predicciones. Nombrá la fecha de los datos ("as_of").',
@@ -100,26 +100,12 @@ async function loadHistory(ticker: string) {
   }
 }
 
-/** The symbol without its exchange: `BCBA:GGAL` is `GGAL`. */
-const bare = (t: string) => t.toUpperCase().split(':').pop() ?? ''
-
-/**
- * Whether a portfolio ticker is the page's: the same text, or the same symbol when one side names its exchange (the page
- * says `BCBA:GGAL`, the portfolio may hold `GGAL`, and the other way round). Two different exchanges never match.
- */
-function sameTicker(held: string, page: string) {
-  const [a, b] = [held.toUpperCase(), page.toUpperCase()]
-  return a === b || (a.includes(':') !== b.includes(':') && bare(a) === bare(b))
-}
-
 /** The user's position in this ticker: no ids, notes or dates. Null when they hold none or the portfolio does not load. */
 async function loadPosition(supabase: SupabaseClient, userId: string, ticker: string) {
   try {
     const { body } = await loadPositionsPayload(supabase, userId, argentinaDate())
-    // The exact ticker first: a portfolio may hold both GGAL and BCBA:GGAL, and the page's own instrument wins.
-    const positions = body.positions ?? []
-    const held = positions.find(p => String(p.ticker).toUpperCase() === ticker.toUpperCase())
-      ?? positions.find(p => sameTicker(String(p.ticker), ticker))
+    // The exact ticker only (case-insensitive): BCBA:GGAL is the BYMA share and a bare GGAL the US listing, two instruments.
+    const held = (body.positions ?? []).find(p => String(p.ticker).toUpperCase() === ticker.toUpperCase())
     if (!held) return null
     const total = num(body.summary.total_market_value) ?? 0
     const value = num(held.market_value)
