@@ -35,6 +35,13 @@ Runner: vitest (`npm test`), `npm run type-check`, `npm run lint`; browser scree
 - S13 ONs. L22: "ONs: indicadores de la ON y del emisor" ("TIR, duration, próximos cupones y amortizaciones calculados por Warren, más la salud del emisor (deuda, caja, capacidad de pago). La IA solo si pedís el análisis.").
 - S5 is withdrawn. L22: "Sacarlo de todos lados (recomendado)" ("Se va el botón de cada número. Si querés saber de dónde sale algo, lo preguntás en el chat como cualquier otra cosa.").
 
+- S14 The holdings search box is removed; ordering by period stays, without AI. L30: "Sacarlo, dejar el orden por período (recomendado)" ("Se va la caja de búsqueda con IA. Queda, sin IA, poder ordenar la tabla por variación de 1 semana, 1 mes o en el año. Las búsquedas en castellano se hacen en el chat.").
+- S15 The agent knows performance and history. L30: "Rendimiento e historia (recomendado)" ("Que lea la evolución de tu cartera y de cada activo (1 sem, 1 mes, año), tu rendimiento contra el dólar y contra Merval / S&P, y los indicadores de riesgo de Rendimiento. Son datos que Warren ya calcula.").
+- S16 The agent knows the Argentine context. L30: "Contexto argentino" ("Dólar MEP y CCL histórico, riesgo país, tasas (plazo fijo, caución) e inflación, para responder cosas como \"¿me conviene esta ON o un plazo fijo?\". Algunos de estos datos hay que traerlos de afuera.").
+- S17 The agent reads the asset's news. L30: "Noticias del activo" ("Que lea las noticias de la pestaña Noticias de la ficha. Es texto de terceros: pasa por los filtros de seguridad y siempre cita la fuente.").
+- S18 The investor profile. L30: "Tu perfil de inversor" ("Que recuerde tus objetivos, plazo y tolerancia al riesgo (los cargás vos en Asistente IA) para que las respuestas y opiniones se ajusten a vos.") and "si la ultima es importatne, la idea es que el agente conozca bien al inversor, y cuadno el usaurio llena esto ahi hay que aclarle bien sobre que es ia y todo eso".
+- S19 The user chooses how much recommendation they want. L30: "y tambien lo que podemos hacer es qeu el usaruio configure que tanta recomendaxcion quiere".
+
 Every new use keeps the guardrails (`odd/tasks/ai-guardrails.md`): user-typed text goes through the classifier, and every model answer goes through the output rail. Each phase-B use adds its cases to `npm run eval:ai`.
 
 ## Tasks
@@ -690,3 +697,9 @@ Order: T9a and T9c run in parallel (disjoint surfaces), then T9b, then T9d. Ever
   - Open:
     - the owner checks the ON issuer spellings against the real catalog;
     - the owner uses the new surfaces in production (not yet seen with real data).
+
+- L30 (2026-12-07, user) After delivery the owner asked: "para que esta ese buscador? y que ,as falta para mejorar la ayuda y el conocimiento del agente". The parent answered that the search adds little to a portfolio of about 8 positions and overlaps the chat.
+  - Answers:
+    - search: "Sacarlo, dejar el orden por período (recomendado)";
+    - knowledge: all four options, plus the custom text "si la ultima es importatne, la idea es que el agente conozca bien al inversor, y cuadno el usaurio llena esto ahi hay que aclarle bien sobre que es ia y todo eso, y tambien lo que podemos hacer es qeu el usaruio configure que tanta recomendaxcion quiere".
+  - This adds S14–S19 (phase D). Branch `feat/ai-knowledge`, stacked on `docs/ai-experience-close` (PR #79).
