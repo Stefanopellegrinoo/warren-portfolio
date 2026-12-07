@@ -9,7 +9,7 @@ import { askAssistant } from '@/components/assistant/open-state'
 import { ADVICE_NOTICE } from '@/lib/ai/guard'
 import { cn } from '@/lib/utils'
 
-// odd/tasks/ai-experience.md S11, T9b: "Analizar con IA" at the end of Resumen. One GET on load (it never generates); the
+// odd/tasks/ai-experience.md S11, T9b: "Analizar con IA" at the end of Resumen. S13, T9d: the ON page reuses it with its own words (`copy`). One GET on load (it never generates); the
 // model is only called by the click, with POST, and the server keeps the text until the next balance comes out.
 
 interface Analysis { ticker: string; asOf: string; text: string; provider: string; model: string; createdAt: string }
@@ -21,6 +21,22 @@ type State =
   | { kind: 'error'; message: string; retry: 'read' | 'generate'; previous?: Analysis }
   | { kind: 'not_set_up' }
   | { kind: 'hidden' }
+
+/** The words that change between a company's balance and an ON's data; the rest of the card is the same. */
+export interface AnalysisCopy {
+  /** Before the date of the data the analysis is based on. */
+  basedOn: string
+  analyzing: string
+  /** Shown with the button when a newer balance (or ON data) came out after the stored analysis. */
+  newData: string
+  notSetUp: string
+  /** What "Preguntar más" asks the assistant; by default about the ticker. */
+  question?: string
+}
+const COMPANY_COPY: AnalysisCopy = {
+  basedOn: 'Basado en el balance al', analyzing: 'Analizando el balance…', newData: 'Hay un balance nuevo',
+  notSetUp: 'Configurá el asistente para analizar esta empresa con IA.',
+}
 
 const URL = '/api/ai/asset-analysis'
 // The text of ANALYSIS_ERROR (lib/ai/asset-analysis.ts, a server module this client file cannot import); the card's test pins them equal.
@@ -63,17 +79,18 @@ function Text({ text }: { text: string }) {
   )
 }
 
-function Footer({ analysis, ticker }: { analysis: Analysis; ticker: string }) {
+function Footer({ analysis, basedOn, question }: { analysis: Analysis; basedOn: string; question: string }) {
   return (
     <div className="mt-3 flex flex-wrap items-center justify-between gap-x-4 gap-y-2 border-t border-line pt-3">
-      <p className="min-w-0 text-[15px] text-ink-2">Basado en el balance al {longDate.format(new Date(`${analysis.asOf}T00:00:00Z`))}</p>
-      <button type="button" onClick={e => askAssistant(`Contame más del análisis de ${ticker}.`, e.currentTarget)} className={BUTTON}>Preguntar más</button>
+      <p className="min-w-0 text-[15px] text-ink-2">{basedOn} {longDate.format(new Date(`${analysis.asOf}T00:00:00Z`))}</p>
+      <button type="button" onClick={e => askAssistant(question, e.currentTarget)} className={BUTTON}>Preguntar más</button>
     </div>
   )
 }
 
-export function AnalysisCard({ ticker, className }: { ticker: string; className?: string }) {
+export function AnalysisCard({ ticker, className, copy }: { ticker: string; className?: string; copy?: Partial<AnalysisCopy> }) {
   const id = useId()
+  const words = { ...COMPANY_COPY, ...copy }
   const [state, setState] = useState<State>({ kind: 'loading' })
   const started = useRef(false)
 
@@ -119,11 +136,11 @@ export function AnalysisCard({ ticker, className }: { ticker: string; className?
         {state.kind === 'not_set_up' && (
           <p className="mt-3 text-[15px]">
             <Link href="/asistente" className={`inline-flex min-h-6 items-center font-medium text-accent-ink underline-offset-2 hover:underline ${FOCUS} max-[819px]:min-h-11`}>
-              Configurá el asistente para analizar esta empresa con IA.
+              {words.notSetUp}
             </Link>
           </p>
         )}
-        {state.kind === 'generating' && <p className="mt-3 text-[15px] text-ink-2 motion-safe:animate-pulse">Analizando el balance…</p>}
+        {state.kind === 'generating' && <p className="mt-3 text-[15px] text-ink-2 motion-safe:animate-pulse">{words.analyzing}</p>}
         {state.kind === 'error' && (
           <div className="mt-3 flex flex-wrap items-center gap-x-4 gap-y-2">
             <p className="min-w-0 text-[15px] text-ink-2">{state.message}</p>
@@ -132,11 +149,11 @@ export function AnalysisCard({ ticker, className }: { ticker: string; className?
         )}
         {state.kind === 'none' && (
           <div className="mt-3 flex flex-wrap items-center gap-x-4 gap-y-2">
-            <p className="min-w-0 text-[15px] text-ink-2">{previous ? 'Hay un balance nuevo' : 'Usa tu asistente y tu cuota'}</p>
+            <p className="min-w-0 text-[15px] text-ink-2">{previous ? words.newData : 'Usa tu asistente y tu cuota'}</p>
             <button type="button" onClick={() => generate(previous)} className={BUTTON}>Analizar con IA</button>
           </div>
         )}
-        {shown && state.kind !== 'generating' && <><Text text={shown.text} /><Footer analysis={shown} ticker={ticker} /></>}
+        {shown && state.kind !== 'generating' && <><Text text={shown.text} /><Footer analysis={shown} basedOn={words.basedOn} question={words.question ?? `Contame más del análisis de ${ticker}.`} /></>}
         {/* A new analysis in the making keeps the previous text in view, quietly. */}
         {shown && state.kind === 'generating' && <><Text text={shown.text} /></>}
       </div>

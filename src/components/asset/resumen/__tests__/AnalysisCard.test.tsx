@@ -1,6 +1,7 @@
 // odd/tasks/ai-experience.md S11, T9b: the "Analizar con IA" card at the end of Resumen. It reads GET /api/ai/asset-analysis
 // once (never generating) and generates only on the click, with POST. Every state is told apart.
 import { describe, it, expect, vi, afterEach, beforeEach } from 'vitest'
+import type { ComponentProps } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
 import { act } from 'react-dom/test-utils'
 
@@ -34,12 +35,12 @@ const json = (body: unknown, status = 200) => new Response(JSON.stringify(body),
 const fetchMock = vi.fn()
 let roots: Root[] = []
 
-async function mount(ticker = 'MELI') {
+async function mount(ticker = 'MELI', copy?: ComponentProps<typeof AnalysisCard>['copy']) {
   const el = document.createElement('div')
   document.body.appendChild(el)
   const root = createRoot(el)
   roots.push(root)
-  await act(async () => { root.render(<AnalysisCard ticker={ticker} />) })
+  await act(async () => { root.render(<AnalysisCard ticker={ticker} copy={copy} />) })
   await act(async () => {}) // the fetch settles
   return el
 }
@@ -185,5 +186,59 @@ describe('AnalysisCard', () => {
       expect(b.className).toContain('max-[819px]:min-h-11')
     }
     expect(el.innerHTML).not.toMatch(/\bw-\[\d+px\]|min-w-\[\d+px\]/)
+  })
+
+  // T9d: the ON page reuses the card with its own words; everything else (states, endpoint, focus, targets) is shared.
+  describe('with its own copy (the ON page)', () => {
+    const COPY = {
+      basedOn: 'Basado en los datos al', analyzing: 'Analizando la ON…', newData: 'Hay datos nuevos', notSetUp: 'Configurá el asistente para analizar esta ON con IA.',
+      question: 'Contame más del análisis de esta ON.',
+    }
+    const ISIN = 'ARYPF0000012'
+
+    it('talks to the same endpoint with the ISIN as ticker, and uses the copy for the busy line and the idle hint', async () => {
+      let answer!: (r: Response) => void
+      const el = await mount(ISIN, COPY)
+      expect(calls()).toEqual([[`/api/ai/asset-analysis?ticker=${ISIN}`, 'GET']])
+      fetchMock.mockReturnValue(new Promise<Response>(r => { answer = r }))
+      await click(button(el, 'Analizar con IA'))
+      expect(JSON.parse(fetchMock.mock.calls[1][1].body)).toEqual({ ticker: ISIN })
+      expect(el.querySelector('[aria-live="polite"]')!.textContent).toContain('Analizando la ON…')
+      expect(text(el)).not.toContain('Analizando el balance')
+      await act(async () => { answer(json(READY)) })
+    })
+
+    it('ready: "Basado en los datos al <fecha>" and "Preguntar más" asks the copy\'s question', async () => {
+      fetchMock.mockResolvedValue(json({ status: 'ready', analysis: analysis({ ticker: ISIN, asOf: '2026-12-05' }) }))
+      const el = await mount(ISIN, COPY)
+      expect(text(el)).toContain('Basado en los datos al 5 de diciembre de 2026')
+      expect(text(el)).not.toContain('Basado en el balance')
+      await click(button(el, 'Preguntar más'))
+      expect(pendingAssistantQuestion()).toBe('Contame más del análisis de esta ON.')
+    })
+
+    it('newer data and not configured use the copy; the idle line keeps "Usa tu asistente y tu cuota"', async () => {
+      fetchMock.mockResolvedValue(json({ status: 'none', stale: true, previous: analysis({ ticker: ISIN, asOf: '2026-12-01' }) }))
+      let el = await mount(ISIN, COPY)
+      expect(text(el)).toContain('Hay datos nuevos')
+      expect(text(el)).not.toContain('Hay un balance nuevo')
+      expect(text(el)).toContain('Basado en los datos al 1 de diciembre de 2026')
+      document.body.innerHTML = ''
+      fetchMock.mockReset().mockResolvedValue(json({ status: 'not_set_up' }))
+      el = await mount(ISIN, COPY)
+      expect(el.querySelector('a')!.textContent).toBe('Configurá el asistente para analizar esta ON con IA.')
+      document.body.innerHTML = ''
+      fetchMock.mockReset().mockResolvedValue(json(NONE))
+      el = await mount(ISIN, COPY)
+      expect(text(el)).toContain('Usa tu asistente y tu cuota')
+    })
+
+    it('a partial copy falls back to the company words for what it leaves out', async () => {
+      fetchMock.mockResolvedValue(json(READY))
+      const el = await mount('MELI', { basedOn: 'Basado en los datos al' })
+      expect(text(el)).toContain('Basado en los datos al 30 de junio de 2026')
+      await click(button(el, 'Preguntar más'))
+      expect(pendingAssistantQuestion()).toBe('Contame más del análisis de MELI.')
+    })
   })
 })
