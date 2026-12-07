@@ -654,3 +654,13 @@ Order: T9a and T9c run in parallel (disjoint surfaces), then T9b, then T9d. Ever
   - So the parent wrote all four, in order, with a read-only verification query, into `~/warren-migraciones-058-061.sql` (outside the repo) for one paste.
   - From now on 058–061 are frozen: any change goes in a new migration (062+).
   - The verification output was not shared.
+- L26 (2026-12-06) The stop hook's STATUS issued START for `39ff231..7c2d6e9` (T9b, its fixes and docs; 16 files, 1645 lines, risk high because of the RLS proof's shell script).
+  - START returned a consent envelope (`consent/v3`). The parent relayed both choices verbatim and the owner chose "Review this change".
+  - Run with four lenses: APPROVED (`review-24e4057782815d97`).
+  - Advisories to fix after T9d, because they touch the same files:
+    - R3-001 / R2: the history currency is hardcoded as USD; check the statements' currency.
+    - R3-002: the position lookup fails for an exchange-prefixed ticker.
+    - R3-003: truncation can split a surrogate pair.
+    - R2: one error constant instead of three.
+    - R4-003: log a history fetch failure.
+    - R3-005: a test where every ON flow falls before the data date.
