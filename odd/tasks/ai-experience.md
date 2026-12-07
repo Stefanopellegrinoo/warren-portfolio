@@ -649,3 +649,8 @@ Order: T9a and T9c run in parallel (disjoint surfaces), then T9b, then T9d. Ever
     - a client that leaves mid-generation discards the work (by design);
     - GET is not throttled while the rate limiter is down (reads only).
 
+- L25 (2026-12-06, user) The owner applied migrations 058, 059, 060 and 061 in the Supabase SQL Editor: "ya ñas corri".
+  - The agent had first offered to run them with `psql` and `~/.pgpass`. The owner has only the anon and service keys, which go through PostgREST and cannot run DDL. The repo has no `exec_sql` function.
+  - So the parent wrote all four, in order, with a read-only verification query, into `~/warren-migraciones-058-061.sql` (outside the repo) for one paste.
+  - From now on 058–061 are frozen: any change goes in a new migration (062+).
+  - The verification output was not shared.
