@@ -58,7 +58,7 @@ Every new use keeps the guardrails (`odd/tasks/ai-guardrails.md`): user-typed te
 | T9a | S10 | writer, parallel with T9c | done (L24) | 641ac71, f413c0d |
 | T9c | S12 | writer, parallel with T9a | done (L24) | 39ff231, 5404d18; review `review-eab02c2a96eb3c7b` |
 | T9b | S11 | writer, after T9a | done (L24) | 08d786e..ed6df32, ebb1c41, 6b5fe78..516a32d; reviews `review-697e78baee70519a`, `review-41e2929584b96e25` |
-| T9d | S13 | writer, after T9b | done (L27) | 36aefeb..d628746, 1201bcc, f886add, fdb7bf9; reviews `review-cece03efb85b1313`, `review-490a46f863532fc6` |
+| T9d | S13 | writer, after T9b | done (L27, L29) | 36aefeb..d628746, 1201bcc, f886add, fdb7bf9; reviews `review-cece03efb85b1313`, `review-490a46f863532fc6` |
 
 ### T2 design (parent, binding for the writers)
 
@@ -683,3 +683,10 @@ Order: T9a and T9c run in parallel (disjoint surfaces), then T9b, then T9d. Ever
 - L28 (2026-12-07, user) Live eval on `feat/ai-experience` with the owner's OpenCode Go key: 26/26 (100%) in every category. This confirms that OpenCode Go accepts `stream_options.include_usage` and the cost fields.
   - PR #76 was squash-merged to master as 2ab7575 and deployed alone (run 47913992706).
   - PR #77 is rebased onto master after #76's deploy, then merged as its own deploy.
+- L29 (2026-12-07) Delivered.
+  - PR #76 was squash-merged as 2ab7575 and deployed alone: test, image and deploy succeeded; `/api/health` ok; `/api/ai/usage` and `/api/ai/plan` answer 401 (they exist).
+  - PR #77 could not be updated onto master, because the safety policy blocked `push --force`. The same commits, rebased onto master with the same tree, went up as `feat/ai-uses-v2` in PR #78. #77 was closed with a link to it.
+  - PR #78 was squash-merged as 5e8ba7c and deployed alone: test, image and deploy succeeded; `/api/health` ok; `/api/ai/summary`, `/api/ai/asset-analysis` and `/api/portfolio/insights` answer 401.
+  - Open:
+    - the owner checks the ON issuer spellings against the real catalog;
+    - the owner uses the new surfaces in production (not yet seen with real data).
