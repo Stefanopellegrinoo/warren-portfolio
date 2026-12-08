@@ -795,3 +795,4 @@ The principle stays: compute without AI what can be computed; the model reads to
     - live eval with the owner's key;
     - notes writes are not atomic (ponytail: read-modify-write of the notes array);
     - the ON issuer spellings are still unverified.
+- L33 (2026-12-07, user) The owner applied migration 062 in the Supabase SQL Editor ("ya corri la 62+"); 058–062 are frozen. Pending before merging the phase D PR: the live eval with the owner key.
