@@ -66,6 +66,9 @@ Every new use keeps the guardrails (`odd/tasks/ai-guardrails.md`): user-typed te
 | T9c | S12 | writer, parallel with T9a | done (L24) | 39ff231, 5404d18; review `review-eab02c2a96eb3c7b` |
 | T9b | S11 | writer, after T9a | done (L24) | 08d786e..ed6df32, ebb1c41, 6b5fe78..516a32d; reviews `review-697e78baee70519a`, `review-41e2929584b96e25` |
 | T9d | S13 | writer, after T9b | done (L27, L29) | 36aefeb..d628746, 1201bcc, f886add, fdb7bf9; reviews `review-cece03efb85b1313`, `review-490a46f863532fc6` |
+| T10a | S14 | writer, parallel with T10c/d/e | done (L32) | 737c278 |
+| T10c, T10d, T10e | S15, S16, S17 | writer (all three touch `tools.ts`) | done (L32) | de277f7, advisories 2a5eefa; review `review-10484a8e26ed179f` |
+| T10b | S18, S19 (server; Risk item 2: a new table under RLS) | writer, after T10c/d/e | done (L32); migration 062 not yet applied | 6273f41, beeddb6, 1cc0a95, d3b1640, f844501, 56976a4; review `review-d578a568e4d96c2e` |
 
 ### T2 design (parent, binding for the writers)
 
@@ -771,4 +774,24 @@ The principle stays: compute without AI what can be computed; the model reads to
     - argentinadatos (already used for fx) serves riesgo país, inflation, UVA, plazo fijo by bank, depósitos 30 días and cauciones (docs read 2026-12-07).
     - News are headlines only, from Google News and Yahoo, with `source` and `publishedAt`.
     - `ai_settings` is deleted with the key, so the profile gets its own table (062).
-\n
+
+- L32 (2026-12-07) Phase D built and reviewed.
+  - T10a (737c278): the holdings search is removed; the period control stays, without AI.
+  - T10c/d/e (de277f7): `get_performance`; `get_ar_context` over argentinadatos (`tnaClientes` is a fraction live, converted to a percentage); `get_news`.
+  - Tools review advisories fixed in 2a5eefa (tag characters stripped, the last good Argentine context kept, honest news failures).
+  - T10b:
+    - 6273f41: migration 062, `ai_investor_profile` under RLS, with its proof.
+    - beeddb6: profile API and the three levels (`datos`, `opinion`, `perfil`), default `opinion`; notes are proposed by the assistant (`propose_profile_note`) and stored only when the user confirms.
+    - 1cc0a95, d3b1640: Perfil tab on /asistente with the AI notice, the note card in the panel, eval cases.
+  - Visual fixes in f844501.
+  - Review advisory R3-003 fixed in 56976a4, RED then GREEN: a failed read of the profile no longer ends the turn. It logs `[ai chat] could not read the investor profile` (no content) and continues with no profile block at the level `datos` (no opinions, no notice), so the chat does not depend on migration 062 and nobody who chose "solo datos" gets opinions because of a read error. The test db mock's `maybeSingle` swallowed errors, so the old failure test never exercised the failure; the mock now returns the error.
+  - Verification: full suite 5360/5360 and RLS proofs 057–062 ALL ASSERTIONS PASSED, both at f844501.
+  - Native reviews:
+    - `review-10484a8e26ed179f` (tools): APPROVED.
+    - `review-d578a568e4d96c2e` (profile server): APPROVED; the first risk result was refused at admission and re-run by lineage.
+    - The UI + eval slice and the fixes are medium risk.
+  - Open:
+    - the owner must apply migration 062 before merging;
+    - live eval with the owner's key;
+    - notes writes are not atomic (ponytail: read-modify-write of the notes array);
+    - the ON issuer spellings are still unverified.
