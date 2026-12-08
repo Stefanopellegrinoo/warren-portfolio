@@ -35,7 +35,7 @@ function makeDb() {
         eq: (c: string, v: unknown) => { filters.push([c, v]); return chain },
         order: (c: string, o?: { ascending?: boolean }) => { order = [c, o?.ascending ?? true]; return chain },
         limit: (n: number) => { max = n; return chain },
-        maybeSingle: async () => ({ data: (await run()).data?.[0] ?? null, error: null }),
+        maybeSingle: async () => { const r = await run(); return { data: r.data?.[0] ?? null, error: r.error } },
         then: (res: (v: unknown) => unknown, rej?: (e: unknown) => unknown) => run().then(res, rej),
       }
       async function run(): Promise<{ data: Row[] | null; error: unknown }> {
@@ -1359,14 +1359,30 @@ describe('streamAssistant reads the profile (S18, S19)', () => {
     expect(ops.some(o => o.table === 'ai_investor_profile')).toBe(false)
   })
 
-  it('a database failure reading the profile is the generic error and no model call (never an answer that ignores the chosen level)', async () => {
+  it('a database failure reading the profile does not end the turn: one fixed log line, no profile block, the most conservative level (datos)', async () => {
+    const err = vi.spyOn(console, 'error').mockImplementation(() => {})
+    failOn = { table: 'ai_investor_profile', op: 'select' }
+    script([text('Tu cartera tiene 2 posiciones.'), done()])
+    const events = await run()
+    expect(events.map(e => e.type)).toEqual(['chat', 'text', 'done'])
+    expect(modelCalls).toHaveLength(1)
+    const system = modelCalls[0].system as string
+    expect(system).not.toContain('Perfil del inversor')
+    expect(system).toContain('El usuario eligió no recibir opiniones')
+    expect(system).not.toContain('podés darla')
+    expect(err.mock.calls.filter(c => String(c[0]).startsWith('[ai chat] could not read'))).toEqual([['[ai chat] could not read the investor profile']])
+    expect(JSON.stringify([events, err.mock.calls])).not.toContain('secret sql detail')
+  })
+
+  it('after that failure a consejo gets no notice: nobody who chose "solo datos" gets opinions because of a read error', async () => {
     vi.spyOn(console, 'error').mockImplementation(() => {})
     failOn = { table: 'ai_investor_profile', op: 'select' }
+    mockClassify.mockResolvedValue({ label: 'consejo' })
+    script([text('Elegiste no recibir opiniones.'), done()])
     const events = await run()
-    expect(events.map(e => e.type)).toEqual(['chat', 'error'])
-    expect(events.at(-1)).toEqual({ type: 'error', message: 'No se pudo completar la operación' })
-    expect(modelCalls).toHaveLength(0)
-    expect(JSON.stringify(events)).not.toContain('secret sql detail')
+    expect(events.map(e => e.type)).toEqual(['chat', 'text', 'done'])
+    expect(JSON.stringify(events)).not.toContain(ADVICE_NOTICE)
+    expect(messages().at(-1)).toEqual({ role: 'assistant', content: { text: 'Elegiste no recibir opiniones.' } })
   })
 
   describe('the advice notice on a consejo', () => {

@@ -6,7 +6,7 @@ import { argentinaDate } from '@/lib/utils'
 import { decryptApiKey } from './crypto'
 import { ADVICE_NOTICE, classifyMessage, REFUSAL, RETRACTION, violatesOutput, type GuardLabel } from './guard'
 import { toDataBlock, type DataBlock } from './data-block'
-import { loadProfile, profileLines, type Level, type Profile } from './profile'
+import { loadProfile, normalizeProfile, profileLines, type Level, type Profile } from './profile'
 import { anthropicCost } from './prices'
 import { streamChat } from './providers'
 import { AI_TOOLS, executeTool } from './tools'
@@ -348,8 +348,15 @@ export async function* streamAssistant(o: StreamAssistantOptions): AsyncGenerato
 
     const messages: ChatMessage[] = [...history, { role: 'user', content: o.message }]
     const canary = `wrn-${randomUUID()}`
-    // Read with the session client (RLS). A failure is the generic error: an answer that ignores the level the user chose is worse.
-    const profile = await loadProfile(supabase, userId)
+    // Read with the session client (RLS). The chat must not depend on migration 062, and a user who chose "solo datos" must never get
+    // opinions because of a read error: on a failure there is no profile block and the level is the most conservative one, datos.
+    let profile: Profile | null
+    try {
+      profile = await loadProfile(supabase, userId)
+    } catch {
+      console.error('[ai chat] could not read the investor profile') // no content, not even the database's message
+      profile = normalizeProfile({ recommendation_level: 'datos' }) // an empty profile at datos: profileLines is empty
+    }
     level = profile?.recommendationLevel ?? 'opinion'
     const system = buildSystemPrompt(o.context, canary, profile)
     let executed = 0
