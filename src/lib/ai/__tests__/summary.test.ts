@@ -38,8 +38,17 @@ let alertRows: object[]
 let selects: string[]
 let usageInserts: object[]
 let usageError: unknown
+// The investor profile (T10b): a stored row, or a failing read.
+let profileRow: object | null
+let profileError: unknown
+const profileReads: string[] = []
 const supabase = {
   from: (table: string) => {
+    if (table === 'ai_investor_profile') {
+      profileReads.push(table)
+      const q = { select: () => q, eq: () => q, maybeSingle: async () => ({ data: profileRow, error: profileError }) }
+      return q
+    }
     if (table === 'ai_usage') return { insert: async (p: object) => { usageInserts.push(p); return { error: usageError } } }
     if (table !== 'price_alerts') throw new Error(`unexpected table ${table}`)
     const q = {
@@ -71,6 +80,9 @@ beforeEach(() => {
   selects = []
   usageInserts = []
   usageError = null
+  profileRow = null
+  profileError = null
+  profileReads.length = 0
   vi.spyOn(console, 'error').mockImplementation(() => {})
   vi.spyOn(console, 'warn').mockImplementation(() => {})
 })
@@ -271,5 +283,48 @@ describe('usage', () => {
     reply(text('- uno'), done({ inputTokens: 5, outputTokens: 5 }))
     expect(await run()).toEqual({ kind: 'ready', text: '- uno' })
     expect(JSON.stringify((console.error as ReturnType<typeof vi.fn>).mock.calls)).not.toContain('secret sql')
+  })
+})
+
+// odd/tasks/ai-experience.md S18, S19 (T10b): the summary reads the investor profile, read-only.
+describe('generateDailySummary and the investor profile', () => {
+  const PROFILE = { objective: 'renta', horizon: '5+', risk: 'baja', experience: null, currency: 'USD', free_text: 'Me jubilo en 2035.', recommendation_level: 'datos', notes: [], updated_at: 't' }
+
+  it('puts the profile block and the chosen level in the system prompt, ahead of the task instruction', async () => {
+    profileRow = PROFILE
+    reply(text('- ok'), done())
+    await run()
+    const system = request().system as string
+    expect(system).toContain('Perfil del inversor')
+    expect(system).toContain('- Objetivo: cobrar una renta')
+    expect(system).toContain('eligió no recibir opiniones')
+    expect(system.indexOf('Perfil del inversor')).toBeLessThan(system.indexOf(SUMMARY_INSTRUCTION))
+    expect(request().messages[0].content).not.toContain('Perfil')
+  })
+
+  it('reads it through the session client, only when a model call is going to be made', async () => {
+    mockPayload.mockResolvedValue(EMPTY)
+    await run()
+    expect(profileReads).toEqual([])
+    mockPayload.mockResolvedValue(PAYLOAD)
+    reply(text('- ok'), done())
+    await run()
+    expect(profileReads).toEqual(['ai_investor_profile'])
+  })
+
+  it('without a profile the prompt is today\'s', async () => {
+    reply(text('- ok'), done())
+    await run()
+    expect(request().system).not.toContain('Perfil del inversor')
+  })
+
+  it('a profile that cannot be read does not stop the summary, logs one fixed line and writes nothing of the error', async () => {
+    profileError = { message: 'boom: secret sql detail' }
+    reply(text('- ok'), done())
+    expect(await run()).toEqual({ kind: 'ready', text: '- ok' })
+    expect(request().system).not.toContain('Perfil del inversor')
+    const logged = JSON.stringify((console.error as unknown as { mock: { calls: unknown[] } }).mock.calls)
+    expect(logged).toContain('could not read the investor profile')
+    expect(logged).not.toContain('secret sql detail')
   })
 })

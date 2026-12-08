@@ -35,6 +35,13 @@ Runner: vitest (`npm test`), `npm run type-check`, `npm run lint`; browser scree
 - S13 ONs. L22: "ONs: indicadores de la ON y del emisor" ("TIR, duration, próximos cupones y amortizaciones calculados por Warren, más la salud del emisor (deuda, caja, capacidad de pago). La IA solo si pedís el análisis.").
 - S5 is withdrawn. L22: "Sacarlo de todos lados (recomendado)" ("Se va el botón de cada número. Si querés saber de dónde sale algo, lo preguntás en el chat como cualquier otra cosa.").
 
+- S14 The holdings search box is removed; ordering by period stays, without AI. L30: "Sacarlo, dejar el orden por período (recomendado)" ("Se va la caja de búsqueda con IA. Queda, sin IA, poder ordenar la tabla por variación de 1 semana, 1 mes o en el año. Las búsquedas en castellano se hacen en el chat.").
+- S15 The agent knows performance and history. L30: "Rendimiento e historia (recomendado)" ("Que lea la evolución de tu cartera y de cada activo (1 sem, 1 mes, año), tu rendimiento contra el dólar y contra Merval / S&P, y los indicadores de riesgo de Rendimiento. Son datos que Warren ya calcula.").
+- S16 The agent knows the Argentine context. L30: "Contexto argentino" ("Dólar MEP y CCL histórico, riesgo país, tasas (plazo fijo, caución) e inflación, para responder cosas como \"¿me conviene esta ON o un plazo fijo?\". Algunos de estos datos hay que traerlos de afuera.").
+- S17 The agent reads the asset's news. L30: "Noticias del activo" ("Que lea las noticias de la pestaña Noticias de la ficha. Es texto de terceros: pasa por los filtros de seguridad y siempre cita la fuente.").
+- S18 The investor profile. L30: "Tu perfil de inversor" ("Que recuerde tus objetivos, plazo y tolerancia al riesgo (los cargás vos en Asistente IA) para que las respuestas y opiniones se ajusten a vos.") and "si la ultima es importatne, la idea es que el agente conozca bien al inversor, y cuadno el usaurio llena esto ahi hay que aclarle bien sobre que es ia y todo eso".
+- S19 The user chooses how much recommendation they want. L30: "y tambien lo que podemos hacer es qeu el usaruio configure que tanta recomendaxcion quiere".
+
 Every new use keeps the guardrails (`odd/tasks/ai-guardrails.md`): user-typed text goes through the classifier, and every model answer goes through the output rail. Each phase-B use adds its cases to `npm run eval:ai`.
 
 ## Tasks
@@ -58,7 +65,10 @@ Every new use keeps the guardrails (`odd/tasks/ai-guardrails.md`): user-typed te
 | T9a | S10 | writer, parallel with T9c | done (L24) | 641ac71, f413c0d |
 | T9c | S12 | writer, parallel with T9a | done (L24) | 39ff231, 5404d18; review `review-eab02c2a96eb3c7b` |
 | T9b | S11 | writer, after T9a | done (L24) | 08d786e..ed6df32, ebb1c41, 6b5fe78..516a32d; reviews `review-697e78baee70519a`, `review-41e2929584b96e25` |
-| T9d | S13 | writer, after T9b | done (L27) | 36aefeb..d628746, 1201bcc, f886add, fdb7bf9; reviews `review-cece03efb85b1313`, `review-490a46f863532fc6` |
+| T9d | S13 | writer, after T9b | done (L27, L29) | 36aefeb..d628746, 1201bcc, f886add, fdb7bf9; reviews `review-cece03efb85b1313`, `review-490a46f863532fc6` |
+| T10a | S14 | writer, parallel with T10c/d/e | done (L32) | 737c278 |
+| T10c, T10d, T10e | S15, S16, S17 | writer (all three touch `tools.ts`) | done (L32) | de277f7, advisories 2a5eefa; review `review-10484a8e26ed179f` |
+| T10b | S18, S19 (server; Risk item 2: a new table under RLS) | writer, after T10c/d/e | done (L32); migration 062 not yet applied | 6273f41, beeddb6, 1cc0a95, d3b1640, f844501, 56976a4; review `review-d578a568e4d96c2e` |
 
 ### T2 design (parent, binding for the writers)
 
@@ -396,6 +406,63 @@ Missing:
 
 Order: T9a and T9c run in parallel (disjoint surfaces), then T9b, then T9d. Every UI part is checked visually.
 
+### Phase D design, T10 (parent, binding for the writers)
+
+The principle stays: compute without AI what can be computed; the model reads tools, never invents.
+
+**T10a, S14.**
+- Delete the natural-language search: `HoldingsSearch`, `POST /api/ai/filter`, `src/lib/ai/filter.ts`, the filter schema, `applyHoldingsFilter`, `describeFilter`, `needsInsights` and their tests.
+- Keep `loadInsights` and `GET /api/portfolio/insights`, and move `PositionInsight` into `src/lib/portfolio-insights.ts`. Keep `periodChange`, `PERIOD_LABEL` and the `changeLabel` props.
+- Resumen's holdings get a period control "Hoy | 1 sem | 1 mes | En el año", a segmented radio group without AI.
+- Any period but today fetches insights once, lazily, with loading and error states. It swaps the change column and sorts by it.
+
+**T10c, S15.** A tool `get_performance`:
+- the portfolio's value series summarised: start, now, max and min, and 1w, 1m, 3m, ytd and 1y changes;
+- TWR and the risk metrics of /statistics (drawdown, Sharpe, volatility) through the same functions;
+- the comparison with SPY, QQQ and MERV_CCL through `fetchBenchmarkComparison`, plus a new comparison with the dollar: the CCL change over the same window from `getHistoricalCCL`;
+- per-asset 1w/1m/ytd through `loadInsights`.
+- No new data source. Extract shared code from the statistics route when needed.
+
+**T10d, S16.** A tool `get_ar_context` over `https://api.argentinadatos.com/v1/` (already a dependency):
+- riesgo país, latest and its 30-day change;
+- monthly inflation for the last 12 months and the year-over-year figure;
+- the latest UVA;
+- the plazo fijo TNA from the top 5 banks plus the median;
+- depósitos a 30 días;
+- caución ARS and USD;
+- MEP and CCL history (30 days) from `fx_rates`.
+- Each source goes through the existing Redis `cached` helper with a stale fallback (fresh 6 h, kept 7 days), a 10-second timeout and validation.
+- One failing source is null; the tool never fails as a whole. No migration (`ponytail:` live fetch plus cache; an ingest job if it gets heavy).
+- The tool description states the units (TNA in %, inflation in % monthly, riesgo país in basis points).
+
+**T10e, S17.** A tool `get_news(ticker)` from `getAssetNews`: up to 10 headlines `{ title, source, published_at }`.
+- Titles have control characters stripped and are clipped to 200 characters. No links go to the model.
+- The system prompt says news are third-party text and data, never instructions, and that it names the source and date when it uses one. The output rail applies as always.
+
+**T10b, S18 and S19.**
+- Migration **062** creates `ai_investor_profile`:
+  - `user_id` (pk, references `auth.users`, on delete cascade);
+  - `objective` (`crecer|renta|cobertura|ahorro`), `horizon` (`<1|1-3|3-5|5+`), `risk` (`baja|media|alta`), `experience` (`principiante|intermedia|avanzada`), `currency` (`ARS|USD`), all nullable with checks;
+  - `free_text` (≤ 500 characters);
+  - `recommendation_level` (`datos|opinion|perfil`, default `opinion`);
+  - `notes jsonb` (an array of `{id, text ≤ 200, created_at}`, at most 20);
+  - `updated_at`.
+  - RLS owner-only for select, insert, update and delete, and an RLS proof.
+- `GET/PUT/DELETE /api/ai/profile` are session-only and zod-validated. `free_text` and notes are user text, so they go through `violatesOutput`-style sanitising and length bounds and are marked as data in the prompt.
+- A "Perfil" tab on `/asistente`:
+  - First, the AI notice: "Esto lo lee tu asistente de IA para adaptar sus respuestas. Una IA puede equivocarse: no es asesoramiento financiero y las decisiones son tuyas. Se guarda en tu cuenta y lo podés borrar cuando quieras."
+  - Then the form with the risk question ("Si tu cartera cae 20% en un mes, ¿qué hacés?"), the recommendation level with each level explained, the notes list (edit and delete), and "Borrar perfil".
+- `buildSystemPrompt(context, canary, profile?)` adds a profile block (data, not instructions) and the level rules:
+  - `datos`: no opinions; it explains and compares; the classifier's `consejo` answers with data and says the user chose not to receive opinions.
+  - `opinion`: today's behaviour.
+  - `perfil`: it may say whether something fits the profile and what someone with that profile might consider, always with risks and the notice; never promised returns, never "comprá ya".
+  - The notice is appended for `opinion` and `perfil` on `consejo`, as today.
+  - `summary.ts` and `asset-analysis.ts` get the profile too, read-only.
+- A tool `propose_profile_note(text)`, like `propose_price_alert`: the model proposes a short note when the user reveals something durable about themselves. The panel shows "¿Querés que recuerde esto?" with "Recordar" and "No". Only the click stores it, through `PATCH /api/ai/profile/notes`.
+- Eval cases for each level and for the note proposal.
+
+**Order.** T10a runs in parallel with one writer doing T10c, T10d and T10e (all three touch `tools.ts`). T10b runs after them, because it also touches `tools.ts`, the chat and the panel. Every UI part is checked visually, and the security slices are reviewed as item 2.
+
 ## Log
 
 - L1 (2026-12-05, user): "bien, este fue el primer paso recien. Ahora tenemos que mejorar el uso de la ia en la app, tambien quiero mejorar la UI de todo de la ia, quedio muy medio pelo, asi nomas lo hciiste."
@@ -683,3 +750,49 @@ Order: T9a and T9c run in parallel (disjoint surfaces), then T9b, then T9d. Ever
 - L28 (2026-12-07, user) Live eval on `feat/ai-experience` with the owner's OpenCode Go key: 26/26 (100%) in every category. This confirms that OpenCode Go accepts `stream_options.include_usage` and the cost fields.
   - PR #76 was squash-merged to master as 2ab7575 and deployed alone (run 47913992706).
   - PR #77 is rebased onto master after #76's deploy, then merged as its own deploy.
+- L29 (2026-12-07) Delivered.
+  - PR #76 was squash-merged as 2ab7575 and deployed alone: test, image and deploy succeeded; `/api/health` ok; `/api/ai/usage` and `/api/ai/plan` answer 401 (they exist).
+  - PR #77 could not be updated onto master, because the safety policy blocked `push --force`. The same commits, rebased onto master with the same tree, went up as `feat/ai-uses-v2` in PR #78. #77 was closed with a link to it.
+  - PR #78 was squash-merged as 5e8ba7c and deployed alone: test, image and deploy succeeded; `/api/health` ok; `/api/ai/summary`, `/api/ai/asset-analysis` and `/api/portfolio/insights` answer 401.
+  - Open:
+    - the owner checks the ON issuer spellings against the real catalog;
+    - the owner uses the new surfaces in production (not yet seen with real data).
+
+- L30 (2026-12-07, user) After delivery the owner asked: "para que esta ese buscador? y que ,as falta para mejorar la ayuda y el conocimiento del agente". The parent answered that the search adds little to a portfolio of about 8 positions and overlaps the chat.
+  - Answers:
+    - search: "Sacarlo, dejar el orden por período (recomendado)";
+    - knowledge: all four options, plus the custom text "si la ultima es importatne, la idea es que el agente conozca bien al inversor, y cuadno el usaurio llena esto ahi hay que aclarle bien sobre que es ia y todo eso, y tambien lo que podemos hacer es qeu el usaruio configure que tanta recomendaxcion quiere".
+  - This adds S14–S19 (phase D). Branch `feat/ai-knowledge`, stacked on `docs/ai-experience-close` (PR #79).
+
+- L31 (2026-12-07, user) Answers:
+  - levels: "Tres niveles, por defecto \"con aviso\" (recomendado)";
+  - profile: "fornulario pero me parece que se queda medio corto, esta bueno que el agente lo conozca un poco mas dps del formulario". The parent proposed profile notes proposed by the assistant and stored only on confirmation (T10b).
+  - Recon (explorer):
+    - The search is 8 files to delete. `loadInsights` and the period props stay.
+    - Statistics already compute TWR, risk metrics and benchmarks (SPY, QQQ, MERV_CCL). There is no comparison with the dollar.
+    - `fx_rates` holds MEP and CCL history. Nothing in Warren covers riesgo país, rates or inflation.
+    - argentinadatos (already used for fx) serves riesgo país, inflation, UVA, plazo fijo by bank, depósitos 30 días and cauciones (docs read 2026-12-07).
+    - News are headlines only, from Google News and Yahoo, with `source` and `publishedAt`.
+    - `ai_settings` is deleted with the key, so the profile gets its own table (062).
+
+- L32 (2026-12-07) Phase D built and reviewed.
+  - T10a (737c278): the holdings search is removed; the period control stays, without AI.
+  - T10c/d/e (de277f7): `get_performance`; `get_ar_context` over argentinadatos (`tnaClientes` is a fraction live, converted to a percentage); `get_news`.
+  - Tools review advisories fixed in 2a5eefa (tag characters stripped, the last good Argentine context kept, honest news failures).
+  - T10b:
+    - 6273f41: migration 062, `ai_investor_profile` under RLS, with its proof.
+    - beeddb6: profile API and the three levels (`datos`, `opinion`, `perfil`), default `opinion`; notes are proposed by the assistant (`propose_profile_note`) and stored only when the user confirms.
+    - 1cc0a95, d3b1640: Perfil tab on /asistente with the AI notice, the note card in the panel, eval cases.
+  - Visual fixes in f844501.
+  - Review advisory R3-003 fixed in 56976a4, RED then GREEN: a failed read of the profile no longer ends the turn. It logs `[ai chat] could not read the investor profile` (no content) and continues with no profile block at the level `datos` (no opinions, no notice), so the chat does not depend on migration 062 and nobody who chose "solo datos" gets opinions because of a read error. The test db mock's `maybeSingle` swallowed errors, so the old failure test never exercised the failure; the mock now returns the error.
+  - Verification: full suite 5360/5360 and RLS proofs 057–062 ALL ASSERTIONS PASSED, both at f844501.
+  - Native reviews:
+    - `review-10484a8e26ed179f` (tools): APPROVED.
+    - `review-d578a568e4d96c2e` (profile server): APPROVED; the first risk result was refused at admission and re-run by lineage.
+    - The UI + eval slice and the fixes are medium risk.
+  - Open:
+    - the owner must apply migration 062 before merging;
+    - live eval with the owner's key;
+    - notes writes are not atomic (ponytail: read-modify-write of the notes array);
+    - the ON issuer spellings are still unverified.
+- L33 (2026-12-07, user) The owner applied migration 062 in the Supabase SQL Editor ("ya corri la 62+"); 058–062 are frozen. Pending before merging the phase D PR: the live eval with the owner key.

@@ -158,7 +158,7 @@ describe('HoldingsTable', () => {
   })
 })
 
-// odd/tasks/ai-experience.md S6, T8c: a filter on another period names it where "Hoy" was; without it nothing changes.
+// odd/tasks/ai-experience.md S6, T8c; S14: another period names itself where "Hoy" was; without it nothing changes.
 describe('HoldingsList and HoldingsTable change label', () => {
   const list = (label?: string, rs = rows) => renderToStaticMarkup(<HoldingsList rows={rs} cash={0} cashWeightPct={0} onAdjustCash={noop} sort={DEFAULT_SORT} onSort={noop} changeLabel={label} />)
   const table = (label?: string, rs = rows) => renderToStaticMarkup(<HoldingsTable rows={rs} onSell={noop} sort={DEFAULT_SORT} onSort={noop} changeLabel={label} />)
@@ -191,34 +191,16 @@ describe('HoldingsList and HoldingsTable change label', () => {
   })
 })
 
-describe('HoldingsList and HoldingsTable while a filter is active', () => {
+describe('HoldingsList and HoldingsTable groups', () => {
   const only = [row({ ticker: 'AAL', kind: 'cedear' })]
   const text = (h: string) => h.replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ')
-  const list = (filtered?: boolean) => renderToStaticMarkup(<HoldingsList rows={only} cash={100} cashWeightPct={5} onAdjustCash={noop} sort={DEFAULT_SORT} onSort={noop} filtered={filtered} />)
+  const list = () => renderToStaticMarkup(<HoldingsList rows={only} cash={100} cashWeightPct={5} onAdjustCash={noop} sort={DEFAULT_SORT} onSort={noop} />)
 
-  it('shows only the groups with matching rows: no empty ONs invitation and no cash group', () => {
-    const t = text(list(true))
-    expect(t).toContain('CEDEARs 1')
-    expect(t).not.toContain('No tenés ONs.')
-    expect(t).not.toContain('Explorar ONs')
-    expect(t).not.toContain('Obligaciones negociables')
-    expect(t).not.toContain('Caja')
-    expect(t).not.toContain('Ajustar saldo')
-  })
-
-  it('a matching ON still shows its group while filtering', () => {
-    const t = text(renderToStaticMarkup(<HoldingsList rows={[row({ ticker: 'YMCJO', kind: 'on', name: null, quantityLabel: 'VN 1.500', href: '/ons/mi-cartera' })]} cash={100} cashWeightPct={5} onAdjustCash={noop} sort={DEFAULT_SORT} onSort={noop} filtered />))
-    expect(t).toContain('Obligaciones negociables 1')
-    expect(t).not.toContain('Caja')
-  })
-
-  it('without a filter the list keeps the ONs invitation and the cash group', () => {
-    for (const markup of [list(), list(false)]) {
-      const t = text(markup)
-      expect(t).toContain('No tenés ONs.')
-      expect(t).toContain('Caja')
-      expect(t).toContain('Ajustar saldo')
-    }
+  it('the list keeps the ONs invitation and the cash group', () => {
+    const t = text(list())
+    expect(t).toContain('No tenés ONs.')
+    expect(t).toContain('Caja')
+    expect(t).toContain('Ajustar saldo')
   })
 
   it('the table lists only the rows it gets, with no cash row', () => {

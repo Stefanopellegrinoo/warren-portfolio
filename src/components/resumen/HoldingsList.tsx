@@ -103,12 +103,10 @@ function Holding({ r, changeLabel }: { r: HoldingRow; changeLabel?: string }) {
   )
 }
 
-export default function HoldingsList({ rows, cash, cashWeightPct, cashNote, onAdjustCash, sort, onSort, changeLabel, filtered }: {
+export default function HoldingsList({ rows, cash, cashWeightPct, cashNote, onAdjustCash, sort, onSort, changeLabel }: {
   rows: HoldingRow[]
   /** Names the period of the change when it is not today's ("1 sem", "1 mes", "en el año"). */
   changeLabel?: string
-  /** A search filter is active: only the matching rows show, so no empty ONs invitation and no cash group. */
-  filtered?: boolean
   sort: Sort
   onSort: (sort: Sort) => void
   cash: number
@@ -128,12 +126,12 @@ export default function HoldingsList({ rows, cash, cashWeightPct, cashNote, onAd
         </section>
       ))}
 
-      {(!filtered || ons.items.length > 0) && <GroupHead>Obligaciones negociables{ons.items.length > 0 && <span className="tabular-nums">{ons.items.length}</span>}</GroupHead>}
+      <GroupHead>Obligaciones negociables{ons.items.length > 0 && <span className="tabular-nums">{ons.items.length}</span>}</GroupHead>
       {ons.items.length > 0
         ? <ul>{ons.items.map(r => <Holding key={r.ticker} r={r} changeLabel={changeLabel} />)}</ul>
-        : !filtered && <p className="py-2 text-[13px] text-ink-3">No tenés ONs. <Link href="/ons" className="text-accent-ink underline underline-offset-2">Explorar ONs</Link></p>}
+        : <p className="py-2 text-[13px] text-ink-3">No tenés ONs. <Link href="/ons" className="text-accent-ink underline underline-offset-2">Explorar ONs</Link></p>}
 
-      {!filtered && <><GroupHead>Caja</GroupHead>
+      <GroupHead>Caja</GroupHead>
       <ul>
         <li className={rowGrid}>
           <span className="row-span-2 self-start pt-0.5 font-semibold cq-wide:row-span-1 cq-wide:self-center cq-wide:pt-0">USD</span>
@@ -150,7 +148,7 @@ export default function HoldingsList({ rows, cash, cashWeightPct, cashNote, onAd
           </span>
           <span className={weightCell}>{formatNumber(cashWeightPct, { decimals: 1 })} %</span>
         </li>
-      </ul></>}
+      </ul>
     </div>
   )
 }

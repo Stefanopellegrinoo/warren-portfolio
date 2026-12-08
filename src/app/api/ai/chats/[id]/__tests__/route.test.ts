@@ -126,6 +126,33 @@ describe('GET /api/ai/chats/[id]', () => {
     expect(messages).toEqual([{ id: 'm1', role: 'assistant', text: '', proposals: [{ proposalId: 'm2', alert: ALERT, status: 'pending' }] }])
   })
 
+  // odd/tasks/ai-experience.md S18 (T10b): a profile note proposal is folded apart from the alert proposals, with its status.
+  it('folds a profile note proposal into noteProposals, with its status, apart from the alert proposals', async () => {
+    const note = { text: 'Necesito cobrar una renta' }
+    tables.ai_messages.push(
+      msg(1, 'assistant', { text: 'Te lo propongo.', toolCalls: [{ id: 'n1', name: 'propose_profile_note', input: {} }, { id: 'p1', name: 'propose_price_alert', input: {} }] }),
+      msg(2, 'tool', { toolCallId: 'n1', name: 'propose_profile_note', result: { valid: true, note }, proposal: { status: 'created' } }),
+      msg(3, 'tool', { toolCallId: 'p1', name: 'propose_price_alert', result: { valid: true, alert: ALERT }, proposal: { status: 'pending' } }),
+    )
+    const { messages } = await (await GET(new Request('http://localhost'), params(ID))).json()
+    expect(messages).toEqual([{
+      id: 'm1', role: 'assistant', text: 'Te lo propongo.',
+      noteProposals: [{ proposalId: 'm2', note, status: 'created' }],
+      proposals: [{ proposalId: 'm3', alert: ALERT, status: 'pending' }],
+    }])
+  })
+
+  it('keeps an assistant message that has only a pending note proposal, and never lists an invalid one', async () => {
+    tables.ai_messages.push(
+      msg(1, 'assistant', { text: '', toolCalls: [{ id: 'n1', name: 'propose_profile_note', input: {} }] }),
+      msg(2, 'tool', { toolCallId: 'n1', name: 'propose_profile_note', result: { valid: true, note: { text: 'x' } }, proposal: { status: 'pending' } }),
+      msg(3, 'assistant', { text: '', toolCalls: [{ id: 'n2', name: 'propose_profile_note', input: {} }] }),
+      msg(4, 'tool', { toolCallId: 'n2', name: 'propose_profile_note', result: { valid: false, error: 'La nota debe tener entre 1 y 200 caracteres.' } }),
+    )
+    const { messages } = await (await GET(new Request('http://localhost'), params(ID))).json()
+    expect(messages).toEqual([{ id: 'm1', role: 'assistant', text: '', noteProposals: [{ proposalId: 'm2', note: { text: 'x' }, status: 'pending' }] }])
+  })
+
   it('drops an assistant message that only called read tools (no text, no proposal): the UI would show an empty bubble', async () => {
     tables.ai_messages.push(
       msg(1, 'user', { text: 'GGAL?' }),

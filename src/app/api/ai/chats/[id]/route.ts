@@ -16,11 +16,18 @@ interface Proposal {
   alert: unknown
   status: 'pending' | 'created' | 'cancelled'
 }
+/** A note about the user the model proposed for their profile (S18): the same statuses as an alert proposal. */
+interface NoteProposal {
+  proposalId: string
+  note: unknown
+  status: Proposal['status']
+}
 interface View {
   id: string
   role: 'user' | 'assistant'
   text: string
   proposals?: Proposal[]
+  noteProposals?: NoteProposal[]
   /** The external data (quotes) the message read, with its source, as the stream's `data` events carried them. */
   data?: DataBlock[]
 }
@@ -31,7 +38,7 @@ const text = (v: unknown) => (typeof v === 'string' ? v : '')
 const STATUSES = ['pending', 'created', 'cancelled']
 
 /**
- * Stored rows (oldest first) as the messages the panel shows. A tool row only matters as a proposal or as a data
+ * Stored rows (oldest first) as the messages the panel shows. A tool row only matters as a proposal (an alert, or a note for the profile) or as a data
  * block (get_quotes: external data; the user's own data is never a card): it is folded into the assistant message whose toolCalls hold its call id.
  * An assistant turn that only called other read tools (no text, no proposal, no data) is dropped: it would be an empty bubble.
  */
@@ -51,11 +58,12 @@ function fold(rows: Stored[]): View[] {
       const block = view && typeof c.name === 'string' ? toDataBlock(c.name, c.result) : null
       if (view && block) (view.data ??= []).push(block)
       if (view && typeof status === 'string' && STATUSES.includes(status)) {
-        ;(view.proposals ??= []).push({ proposalId: id, alert: obj(c.result).alert, status: status as Proposal['status'] })
+        if (c.name === 'propose_profile_note') (view.noteProposals ??= []).push({ proposalId: id, note: obj(c.result).note, status: status as Proposal['status'] })
+        else (view.proposals ??= []).push({ proposalId: id, alert: obj(c.result).alert, status: status as Proposal['status'] })
       }
     }
   }
-  return out.filter(m => m.text || m.proposals || m.data)
+  return out.filter(m => m.text || m.proposals || m.noteProposals || m.data)
 }
 
 export async function GET(_req: Request, { params }: { params: { id: string } }) {

@@ -69,10 +69,10 @@ async function mount(usageHandler: Handler, planHandler: Handler = noPlan) {
 }
 
 describe('Asistente IA tabs', () => {
-  it('shows two accessible tabs, Configuración selected, and does not fetch usage', async () => {
+  it('shows three accessible tabs, Configuración selected, and does not fetch usage', async () => {
     const { el, tab, usageCalls, panel } = await mount(() => json(usage))
     expect(el.querySelector('[role="tablist"]')).not.toBeNull()
-    expect([...el.querySelectorAll('[role="tab"]')].map(t => t.textContent)).toEqual(['Configuración', 'Estadísticas'])
+    expect([...el.querySelectorAll('[role="tab"]')].map(t => t.textContent)).toEqual(['Configuración', 'Perfil', 'Estadísticas'])
     expect(tab('Configuración').getAttribute('aria-selected')).toBe('true')
     expect(tab('Estadísticas').getAttribute('aria-selected')).toBe('false')
     expect(panel().getAttribute('aria-labelledby')).toBe(tab('Configuración').id)

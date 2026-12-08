@@ -7,11 +7,19 @@ import { sectorName } from '@/lib/fundamentals/summary'
 import { fetchDailyBars } from '@/lib/historical-prices'
 import { loadPortfolioNow } from '@/lib/ledger-now'
 import { argentinaDate } from '@/lib/utils'
-import type { PositionInsight } from '@/lib/ai/holdings-filter'
 
-// Per-position data for "buscar en lenguaje natural" (odd/tasks/ai-experience.md S6, T8a): the sector in Spanish and the
-// 1 week, 1 month and year-to-date changes, as fractions (0.1 = 10 %), for each held stock, CEDEAR and ON.
-// Nothing here fails the whole answer: a value that cannot be read is null.
+// Per-position data (odd/tasks/ai-experience.md S6, T8a; S14): the sector in Spanish and the 1 week, 1 month and
+// year-to-date changes, as fractions (0.1 = 10 %), for each held stock, CEDEAR and ON. Resumen's period control reads the
+// changes. Nothing here fails the whole answer: a value that cannot be read is null.
+
+/** One held position's extra data (GET /api/portfolio/insights). Changes are fractions; null = unknown. */
+export interface PositionInsight {
+  ticker: string
+  sector: string | null
+  change1w: number | null
+  change1m: number | null
+  changeYtd: number | null
+}
 
 export const ON_SECTOR = 'Renta fija (ON)'
 const MAX_TICKERS = 60
